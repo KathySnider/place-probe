@@ -1,6 +1,6 @@
 # Phase 0 — Geographic Discovery and Population Geography
 
-**Project:** New project (name TBD)  
+**Project:** New project (Place Probe)  
 **Status:** Initial design approved in discussion; experimental components tested; production implementation pending  
 **Date:** 2026-12-20  
 **Scope:** Standalone geographic foundation for a future place-discovery application
@@ -22,7 +22,7 @@ Phase 0 establishes:
 - An administrative process for handling uncertain matches.
 - Versioned, incremental collection and refresh of the data without relying on political boundaries.
 
-Phase 0 does **not** implement climate collection, scoring, user-facing search, residential walkability, socioeconomic integrations or town history. It creates the necessary inputs for those later features. Place-discovery is a candidate-generation tool, not a substitute for investigating a community in person.
+Phase 0 does **not** implement climate collection, scoring, user-facing search, residential walkability, socioeconomic integrations or town history. It creates the necessary inputs for those later features. Place Probe is a candidate-generation tool, not a substitute for investigating a community in person.
 
 ## 2. Fundamental decisions
 
@@ -54,10 +54,10 @@ Phase 0 does **not** implement climate collection, scoring, user-facing search, 
 
 ### Coordinate rules
 
-- Perform GHS-SMOD connectivity and GHS-POP membership in their original World Mollweide equal-area grid (ESRI:54009), using the native geotransform, grid indices and product resolution.
+- Perform GHS-SMOD connectivity and GHS-POP membership in their original World Mollweide equal-area grid (ESRI:54009), using the native geotransform, grid indices and product resolution. (Mollweide is an equal-area map projection that preserves geographic area but distorts distances and shapes, making it useful for population density calculations but not for measuring ground distances. It is used by Copernicus.)
 - Convert OSM WGS84 (EPSG:4326) coordinates into the appropriate grid CRS for point-to-cell lookup. Convert derived centers or polygons back to WGS84 for display and other providers.
 - Do not assume that the WGS84 30-arc-second SMOD or 3-arc-second POP product retains exactly the same cell classifications/connectivity at a town-center point. Valdez demonstrated this difference.
-- Mollweide preserves area, not local distance. Use geodesic distance or an appropriate local metric projection where physical distances matter; grid-distance heuristics must be labeled as such.
+- Mollweide preserves area, not local distance. Use geodesic distance or an appropriate local metric projection where physical distances matter; grid-distance heuristics must be labeled as such. 
 - Distinguish permanent land area, geometric cell area and occupied area. A native 100m square cell is 10,000 m² geometrically, but can contain less permanent land.
 - Preserve exact native cell identifiers across adjacent reads of the same raster. Local row/column indices of a cropped window are not globally unique: calculate original full-raster grid indices.
 
@@ -311,7 +311,7 @@ A region boundary is a processing convenience, not a settlement boundary. A cros
 
 ## 7. Experimental evidence (2026-12-20)
 
-These are exploratory calculations from downloaded 2020 GHS-POP/GHS-SMOD R2023A data, not official municipal population statistics, and not a statistically representative validation sample. Native-grid runs supersede the earlier WGS84 classification where they differ. Some preliminary Washington test coordinates were from the existing PP cache; Duvall, Skagway, Haines, Valdez, Sitka, Clinton, Columbia Beach, Coupeville, Langley and Roslyn were independently checked against OSM place nodes during the investigation. No production code or DB was changed.
+These are exploratory calculations from downloaded 2020 GHS-POP/GHS-SMOD R2023A data, not official municipal population statistics, and not a statistically representative validation sample. Native-grid runs supersede the earlier WGS84 classification where they differ. Some preliminary Washington and Alaska test coordinates were from the existing Place Picker cache; Duvall, Skagway, Haines, Valdez, Sitka, Clinton, Columbia Beach, Coupeville, Langley and Roslyn were independently checked against OSM place nodes during the investigation. No production code or DB was changed.
 
 ### 7.1 Initial containment and metro tests
 
