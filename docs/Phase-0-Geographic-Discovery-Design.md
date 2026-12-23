@@ -57,7 +57,7 @@ Phase 0 does **not** implement climate collection, scoring, user-facing search, 
 - Perform GHS-SMOD connectivity and GHS-POP membership in their original World Mollweide equal-area grid (ESRI:54009), using the native geotransform, grid indices and product resolution. (Mollweide is an equal-area map projection that preserves geographic area but distorts distances and shapes, making it useful for population density calculations but not for measuring ground distances. It is used by Copernicus.)
 - Convert OSM WGS84 (EPSG:4326) coordinates into the appropriate grid CRS for point-to-cell lookup. Convert derived centers or polygons back to WGS84 for display and other providers.
 - Do not assume that the WGS84 30-arc-second SMOD or 3-arc-second POP product retains exactly the same cell classifications/connectivity at a town-center point. Valdez demonstrated this difference.
-- Mollweide preserves area, not local distance. Use geodesic distance or an appropriate local metric projection where physical distances matter; grid-distance heuristics must be labeled as such. 
+- Mollweide preserves area, not local distance. Use geodesic distance or an appropriate local metric projection where physical distances matter; grid-distance heuristics must be labeled as such. (Mollweide is an equal-area map projection that preserves geographic area but distorts distances and shapes, making it useful for population density calculations but not for measuring ground distances. It is used by Copernicus.)
 - Distinguish permanent land area, geometric cell area and occupied area. A native 100m square cell is 10,000 m² geometrically, but can contain less permanent land.
 - Preserve exact native cell identifiers across adjacent reads of the same raster. Local row/column indices of a cropped window are not globally unique: calculate original full-raster grid indices.
 
@@ -452,3 +452,42 @@ These decisions are not blockers to starting the geographic database and core wo
 The native-grid prototypes used GDAL window reads, NumPy arrays and SciPy connected-component labeling/binary dilation; actual OSM nodes were read from OSM data. For reproduction use GDAL `Translate`/`-projwin` on the COG in native projected coordinates, ensure tile-to-global index mapping, overlay aligned native 1km SMOD cells on the 100m POP grid, and mask ownership at each fallback expansion. Preserve source identities, licenses and attribution (including OSM attribution/ODbL considerations when redistributing derived databases; assess compatibility before public distribution).
 
 The recorded experiments are design evidence, not a replacement for checked-in production regression fixtures. No production implementation, schema migration, existing Place Picker modification, or GitHub commit has been performed for this document.
+
+## Appendix B — Elevation during priming (2026-12-22)
+
+**Decision:** Phase 0 now acquires elevation as part of geographic priming, before any climate collection. This extends the original scope only to static terrain information; climate acquisition, correction, scoring and presentation remain Phase 1 or later. The population/ownership, settlement classification, town identity and administrative-review algorithms above are unchanged.
+
+### B.1 Source and interpretation
+
+- Prefer Copernicus DEM GLO-30 (nominal 30 m) where publicly available; use GLO-90 (nominal 90 m) to fill genuine coverage gaps. Record which product and release supplied each value. Resolution varies geographically; do not imply 30 m resolution for GLO-90 or for the resulting population-cell summaries.
+- Copernicus DEM is a digital **surface** model, not strictly bare-earth elevation: buildings, vegetation and other surface features can bias individual samples. The provider's published absolute vertical accuracy specification is <4 m (90% linear error), not a uniform guarantee for every pixel or terrain type.
+- Preserve the vertical datum (EGM2008 orthometric heights for these products), horizontal CRS/grid, units (meters), resolution, source release, masks/NoData and sampling method. Do not confuse ellipsoidal heights with orthometric heights or legitimate zero/negative elevations with missing data.
+- [Copernicus DEM product and access documentation](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM); [combined 30/90 m product documentation](https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM.html); [AWS public COG access](https://registry.opendata.aws/copernicus-dem/). Verify release, coverage and applicable attribution/license before redistribution; add the required acknowledgment to README when the exact production release is selected.
+
+### B.2 Acquisition and logical data model
+
+Acquire only DEM windows intersecting the cells being processed, reusing tiles across nearby cells/areas. Reproject or transform the native cell geometry into the DEM's CRS correctly; do not equate GHSL Mollweide grid indices with geographic DEM indices. Mask invalid and water pixels when estimating residential terrain. Retain the fraction of valid land sampled; a missing/ambiguous coastal tile must not silently become zero elevation.
+
+For each inhabited population cell retain representative elevation (initial candidate: median valid land-surface height), minimum and maximum elevation, valid sample/coverage information, DEM version, source resolution, vertical datum, method/version and actual fetched_at. These can be a versioned cell-terrain table keyed to the stable cell geometry, rather than duplicated in every population epoch. Fine-scale population locations within a cell are unknown, so the statistic is a representative terrain estimate, not the exact population-weighted elevation inside that cell. Test the choice of cell median versus other estimators before finalizing.
+
+For each populated area/version derive:
+
+- population-weighted mean and median of the representative elevations of inhabited cells;
+- range of elevations across inhabited cells (distinguish range of cell representatives from true sampled surface extrema);
+- valid population coverage and provenance of the contributing cell terrain;
+- optional population-weighted spread/percentiles if useful for subsequent user criteria.
+
+Exclude geometric gap cells with zero estimated population from population-weighted terrain metrics. Do not mix unknown population/elevation into a zero denominator. Store separate elevation for the validated OSM town center if useful for walkability; do not substitute it for residential elevation. Surrounding terrain and slope can be separate optional facts later.
+
+### B.3 Refresh and downstream use
+
+- Elevation is relatively static. Do not schedule routine annual or daily refetches simply because a climate/population worker runs. Re-evaluate on a relevant improved DEM release, corrected geometry, known terrain change, or missing/invalid sample; recompute area aggregates on population/membership change using cached compatible cell heights. Retain old valid estimates and provenance until a replacement validates.
+- Store derived statistics, not a duplicate global DEM in PostgreSQL. Use a bounded tile cache outside the DB if beneficial. No climate-specific API calls are made during priming.
+- Phase 1 receives residential coordinates, cell heights and population weights; it selects climate cells and applies a documented correction where needed. Requested target elevation and model native grid elevation are separate facts. A population-weighted centroid alone does not solve mountainous or coastal representation problems.
+- Geographic identity can be valid while elevation is missing. Flag terrain availability rather than rejecting an otherwise resolved town; later climate selection must explicitly handle missing height. Preserve existing unresolved-town rules.
+
+### B.4 Validation and acceptance
+
+Compare representative elevations at known low-elevation coastal sites (Skagway Airport 7.4 m, Dunstaffnage 3 m, Nairn station 23 m after 1998), inland valleys (Braemar historical station 339 m, switched to 327 m in 2005), islands, steep terrain and negative/zero elevations. Station height is a point benchmark, not a residential-area ground-truth value. Validate CRS/vertical datum, coast masking, missing tiles and 30/90 m fallback, cross-tile consistency, population-weighted aggregate calculations and membership refresh. Test bounded acquisition and record actual release/coverage and validation method.
+
+**Status:** Elevation priming is approved; specific DEM sampling and schema implementation remain to be validated. See [Phase 1 working design](Phase-1-Climate-Working-Design.md) for the climate experiments motivating this addition.
