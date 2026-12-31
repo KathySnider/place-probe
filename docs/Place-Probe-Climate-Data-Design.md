@@ -1,7 +1,7 @@
 # Place Probe — Climate Data Design and Decision Log
 
 **Initial record:** 2026-12-26  
-**Updated:** 2026-12-26 (Norway and CHELSA inventory tests)  
+**Updated:** 2026-12-28 (NGCD station-year evaluation and experimental source selection)  
 **Status:** Coordinate-first design agreed in discussion; implementation and source validation pending.  
 **Companion:** [Phase 0 — Geographic Discovery and Population Geography](https://chatgpt.com/library?file_id=libfile_fde3_f-e8da63c6e3bc8191a9691f29136acbdc_403bcfb8a1a481918134c2ec81b3cbc9&account_id=personal)
 
@@ -65,7 +65,7 @@ Refresh inventories incrementally; cache available metadata and fetched data, re
 | ERA5 / ERA5-Land | Grid selection by lat/lon | Atmospheric variables, SWE and modeled snow comparison; observed snowfall discrepancies |
 | PRISM | Raster sampling | CONUS precipitation comparison |
 | Daymet | Point/grid | North America temperature, precipitation and SWE comparison |
-| seNorge | NVE GTS API: WGS84 lon/lat -> EPSG:25833 UTM 33N x/y; sample 1 km cells | Promising regional modeled fresh snow and depth; provisional precipitation candidate |
+| seNorge | NVE GTS API: WGS84 lon/lat -> EPSG:25833 UTM 33N x/y; sample 1 km cells | Promising regional modeled fresh snow and depth; national precipitation comparator; NGCD Type 2 selected for Nordic experiments |
 | NOAA GHCN-Daily | Station coordinate inventory, then native station ID | Fresh snow and depth where available |
 | ECCC Canada | Proximity search or local station inventory | Fresh snow and snow depth; known station gaps |
 | DWD Germany | Station description inventory and historical station files | Observed snowfall candidate |
@@ -77,6 +77,7 @@ Refresh inventories incrementally; cache available metadata and fetched data, re
 | SMHI Sweden | Parameter-specific station inventory and station ID | Snow depth and ground coverage; fresh snow not found |
 | FMI Finland | WFS bounding box or fmisid | Snow depth/persistence, weather model inputs |
 | IMO Iceland | Station inventory and station ID | Observed precipitation phase and wet-bulb validation; depth |
+| NGCD 26.09 | MET Norway THREDDS OPeNDAP; 1 km LAEA nearest-grid-cell | RR Type 2 + TG Type 1 for initial snowfall experiments in Finland, Sweden and Norway; no fresh snowfall or snow depth |
 
 Geographic capability is documented or inferred from available inventories; not every spatial endpoint has been tested. Verify actual coverage, licenses and adapter behavior before approving any source for production.
 
@@ -118,7 +119,7 @@ Desired metrics: monthly/annual fresh snowfall, snowfall days, maximum snow dept
 | Frost Norway | over_time(thickness_of_snowfall_amount P1D) distinct from net snow-depth change. Daily PT6H offset; end-date query exclusive in tested request; query through next Jan 1 and filter target dates. Quality 0 validated; 1 may include corrections/interpolation; 2 not controlled. Preserve flags; do not silently fill seasonal gaps. Frost snow depth -1 indicates no snow in catalog, but confirm per variable. |
 | seNorge Norway | rr total precipitation, rrl rain, rrsc snowfall liquid equivalent, fsw new snow water equivalent (mm), sdfsw fresh snowfall depth, sd snowpack depth (cm), swe snowpack water equivalent (mm). Daily 06 UTC end label. Honor NoDataValue and use returned start/time resolution, validate units and elevation. Daily phase partition uses a 0.5°C threshold; cannot resolve intra-day mixed phase. rr != rrl + rrsc in tested data; do not force reconciliation or apply inferred multipliers as corrections. |
 | SMHI Sweden | Snow depth ID 8 daily and 52 minute; meters, -0.01 trace (<0.005 m), -0.02 patchy cover; ground condition code separate. Parameter-specific inventories. |
-| FMI Finland | Daily WFS XML; use fmisid rather than accent-sensitive names; snow depth cm; rrday mm with -1 no precipitation, 0 trace (<0.1 mm), NaN missing. Multiple timestamps with NaN for unrelated variables; group by variable/time, retain valid observations, don't count these as duplicate days. Permanent cover definition longest period >=1 cm. |
+| FMI Finland | Daily WFS XML; use fmisid rather than accent-sensitive names; snow depth cm: -1 no snow, 0 no snow at station but nearby open areas have snow; rrday mm: -1 no precipitation, 0 trace (<0.1 mm), NaN missing. Multiple timestamps with NaN for unrelated variables; group by variable/time, retain valid observations, don't count these as duplicate days. Permanent cover definition longest period >=1 cm. |
 | IMO Iceland | Daily SYNOP field r total precipitation 09–09, txx/tnn extremes 18–18, snd depth at 09, snc and sncm cover %. Day-average temperature may apply station/month correction for sparse observations. Rain/sleet/snow occurrence flags may coexist; preserve r_type code, raw values and nulls. tw observed daily wet-bulb is useful for validation, not necessarily event-weighted. |
 | MIDAS UK | frsh_snw_amt correct intended variable, empty in sampled Scotland files despite available depth; QC version and station capability matter; do not infer fresh snowfall from depth. Await Met Office response. |
 
@@ -197,3 +198,111 @@ Mean absolute annual percentage differences relative to Frost: 16.5% seNorge, 49
 Research scripts: test_frost_snow_stations.py, test_frost_snow.py, test_frost_snow_gaps.py, test_senorge_snow.py, test_senorge_snowgaps.py, test_senorge_snowdepth.py, test_senorge_precip.py, test_norway_prcp.py. Source references: [NVE GTS API](https://api.nve.no/doc/gridtimeseries-data-gts/), [NVE snow model description](https://www.nve.no/media/11700/hvordan-lages-sn%C3%B8kartene-i-senorge-og-xgeo.pdf), [NVE correction documentation](https://www.nve.no/Media/4816/weatherandsnowdata_v2_en.pdf), [seNorge 2018 paper](https://essd.copernicus.org/articles/11/1531/2019/), [CHELSA daily](https://www.chelsa-climate.org/datasets/chelsa_daily), [Frost conventions](https://frost.met.no/concepts2.html).
 
 **Next implementation step:** design the registry and target-selection interfaces against the Phase 0 geographic contract while continuing national archive validation. Do not hard-code an unvalidated global fallback or confidence ranking.
+
+## 10. Finland FMI and Sweden GridClim experiments — 2026-12-26
+
+### Finland: daily interpolated observations, 1 km
+
+Compare FMI WFS daily observations by FMISID against annual NetCDF-4/HDF5 on AWS (Snow, RRday, Tday; Rh also verified available). EPSG:3067, nearest grid cell, historical coordinates from WFS. Range requests supported (206); files approx 1.1 GB per variable/year, contiguous rather than chunked in sampled files. Cache raw WFS responses and extracted daily point arrays. Preserve native grid coordinates, distance, data units, fill value -1.175494e38 and time labels. Do not generalize fill codes from WFS to gridded data. Daily precipitation is 06 UTC to next 06 UTC, temperature day mean and snow depth sampled at 06 UTC with date labels checked separately.
+
+Special processing: station snow -1 signifies no snow; normalize to 0 cm for measurable station depth, retaining raw code. Station snow 0 means no snow at the measurement site but nearby open areas have snow; distinguish from -1 as provenance. Precipitation -1 = dry, 0 = trace (<0.1 mm); normalize to zero for recorded totals while retaining distinct raw values. NaN is missing. First six station-years initially had 1,146 valid no-snow days excluded; correcting the adapter and replaying the cached data recovered all six years with no grid re-download.
+
+| Station | Year | Snow matched / expected | Depth bias (cm) | Depth MAE (cm) | Cover days obs / grid | Cover agreement | PRCP bias | Temp MAE (°C) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Sodankylä | 1995 | 365/365 | +0.84 | 0.85 | 218 / 218 | 100% | +0.6% | 0.057 |
+| Sodankylä | 2005 | 365/365 | +0.48 | 0.59 | 200 / 200 | 100% | -0.3% | 0.024 |
+| Sodankylä | 2010 | 365/365 | +0.61 | 0.61 | 203 / 203 | 100% | -0.0% | 0.021 |
+| Helsinki | 1995 | 365/365 | +0.32 | 0.33 | 112 / 112 | 100% | -0.0% | 0.201 |
+| Helsinki | 2005 | 365/365 | +0.24 | 0.24 | 98 / 98 | 100% | -0.9% | 0.166 |
+| Helsinki | 2010 | 365/365 | +0.47 | 0.47 | 144 / 144 | 100% | -0.3% | 0.120 |
+| Rovaniemi Apukka | 1995 | 279/365 | +1.29 | 1.29 | 172 / 172 | 100% | +0.8% | 0.195 |
+| Rovaniemi Apukka | 2005 | 365/365 | +1.26 | 1.29 | 180 / 180 | 100% | -0.3% | 0.118 |
+| Rovaniemi Apukka | 2010 | 365/365 | +1.33 | 1.33 | 183 / 184 | 99.7% | +0.8% | 0.168 |
+
+All nine station-years have full precipitation and temperature matches (3,285 days each). Snow matched 3,199/3,285; 3,198 agree at >=1 cm; all grid days available. Apukka 1995 retains 86 genuinely missing observations; its cover counts and longest run are matched-day measures, not full observed year totals. Snow-depth bias positive across sample; longest matched calendar-year run equal for all nine sample years. Airport FMISID 101920 returned no station position for all three sample years; alternative Apukka 101933 succeeds. Apukka coordinates changed from 66.57819, 26.01425 in 1995 to 66.57944, 26.01094 in 2005/2010, about 202 m; reason unverified. Station identity does not imply spatial consistency.
+
+**Decision:** FMI gridded observations preferred Finnish candidate for total precipitation, temperature climatology, depth and persistence, not fresh snowfall or independent validation away from contributing stations. Temperature trends remain planned from consistent ERA5, pending validation. FMI grid uses station observations and elevation covariates (kriging). Preserve observation-dependence caveat. Original six station-years took 1,801.09 sec; cache replay plus Apukka new extractions took 1,082.85 sec. References: [FMI 1 km grid](https://en.ilmatieteenlaitos.fi/gridded-observations-on-aws-s3), [FMI variable conventions](https://www.ilmatieteenlaitos.fi/neuvoja-havaintosuureisiin). Script: test_fmi_annual.py.
+
+### Sweden: GridClim screening (1990)
+
+SMHI station archives are semicolon CSV with metadata and variable-specific validity periods. Snow depth in m, 06 UTC, -0.01 trace and -0.02 patchy cover preserved as codes and mapped to zero for >=1 cm threshold (not proof of no snow). Precipitation uses representative day with actual accumulation interval; temperature uses representative day and midnight boundary. Keep G (green) and Y (yellow) quality categories separate; duplicates excluded if conflicting. Kiruna Airport elevation 442 m in selected historical years vs 459 m afterward; cause unverified.
+
+GridClim 2.5 km, 1961–2018 monthly NetCDF, Lambert conformal conic from CRS metadata. snd m -> cm, pr kg m^-2 s^-1 -> daily mm by actual time-bound seconds, tas K -> °C. 1990 observed and grid periods aligned to within 1 sec for pr and tas; snd at 06 UTC. Extract all three sites per monthly file and cache points. Full 365 days per variable and site. Results:
+| Station | Snow matched | Depth MAE (cm) | Cover obs / matched grid | Agreement | PRCP bias | Temp MAE (°C) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Kiruna Airport | 295/365 | 1.77 | 182/183 | 99.7% | +3.8% | 0.56 |
+| Östersund-Frösön Airport | 363/365 | 0.98 | 130/146 | 93.9% | +12.7% | 0.38 |
+| Stockholm-Observatoriekullen | 17/365 | 0.75 | 13/11 | 76.5% | +5.6% | 0.32 |
+
+Östersund longest recorded cover 77 days vs full grid 103 days; sparse Stockholm record cannot validate annual persistence. All temperature observations Y, not G; all precipitation G. Station snow G except one Y at Östersund. Do not equate low depth MAE or all-day cover accuracy with persistence accuracy; sparse days can distort both. Grid incorporates observations. 1984–1993 daily data subsequently acquired; 1993 RR/TG benchmark used in section 12. Independent stations/periods remain necessary before production. Script test_smhi_annual.py, elapsed 1590.2 sec. [SMHI GridClim documentation](https://www.smhi.se/download/18.18f5a56618fc9f08e832d738/1717806100195/RMK_118%2520%2520SMHI%2520Gridded%2520Climatology.pdf).
+
+### Nordic Gridded Climate Dataset (NGCD)
+
+Candidate for consistent cross-border 1 km precipitation and temperature. Norway, Sweden, Finland; no snow-depth or fresh snowfall fields. Release 26.09 (1961–June 2026 documented), March/September full updates; use two interpolation variants and retain source version. THREDDS root and version catalog returned unauthenticated HTTP 200; RR/TG/TN/TX subcatalogs listed. OPeNDAP extraction subsequently succeeded for both RR and TG variants; see section 12. NGCD-1 elevation-related precipitation adjustments; NGCD-2 smoother field. Input station data non-homogenized; daily RR time bounds end 06 UTC on labeled day, verify representative date alignment against station windows before comparing. [THREDDS catalog](https://thredds.met.no/thredds/catalog/ngcd/catalog.html); [NGCD guide](https://confluence.ecmwf.int/spaces/CKB/pages/278546882/Nordic+Gridded+Climate+Dataset+%28NGCD%29+Product+User+Guide+%28PUG%29). Both variants have now been compared against station evidence; see section 12 for the provisional selection.
+
+## 11. Dataset lifecycle management
+
+**Agreed retention principle:** cache everything until evidence supports discarding it, subject to licensing and storage limits. Retain original downloaded assets/response bytes when acquired, immutable extracted native values, timestamps, quality flags, code meanings, native units, coordinates, inventory history, checksums, versions, validation and comparison results. A remote point extraction need not retrieve an entire global file by default; keep enough original material for replay and record the extraction request. Normalize and calculate in separately versioned downstream stages. Cache identities must include source release/asset, variable/time, spatial target, sampling strategy; normalization and analysis identities include code/config version. Distinguish a data update from a processing correction. Do not discard data by age without an explicit retention decision and dependency check.
+
+**Proposed dedicated Dataset Update Worker:** independently check source inventories, release catalogs, timestamps, ETags, size/checksums where supported, and missing/revised periods. Record last attempted/successful check, next due check, retry/backoff, source policy, last discovered version and current validated version. Source-specific polling frequency; no assumption that historical files never change. Queue idempotent acquisitions only for additions or changed assets, not bulk re-download by default. Distinguish unavailable, failed and unchanged states. Failure of one upstream must not block checks for others.
+
+Acquisition workers fetch or resume and persist raw data; validation workers check integrity/schema, units and coverage; processing workers normalize and calculate; place/geography worker maintains geography versions. Stage new assets before atomically publishing validated releases; keep prior validated release serving while replacements are evaluated. Reprocess only affected dependent outputs on source/adapter changes. Preserve dependency records and impact scope. Use explicit data lineage, reproducible versions and restartable jobs; worker/thread count and orchestration platform remain implementation decisions.
+
+
+## 12. NGCD precipitation and temperature: station-year comparison (2026-12-28)
+
+**Decision for the next experiment, not production certification:** use NGCD 26.09 Type 2 daily total precipitation (RR) with Type 1 daily mean temperature (TG) for Norway, Sweden and Finland. Keep both variants and the national station/grid comparators in the cache. These tests establish agreement at selected stations, not independent spatial accuracy or actual fresh snowfall performance. NGCD does not supply fresh snowfall or snow depth; Denmark and Iceland require separate sources.
+
+### Annual precipitation
+
+One complete calendar year per station (Finland 1995, Sweden 1993, Norway 2020). Both variants and the reference match all 4,020 station-days. National grid = FMI RRday, SMHI GridClim or seNorge respectively. Totals and daily mean absolute errors (MAE) in mm; bias = (grid total / observed total − 1) × 100.
+
+| Station | Year | Days | Obs total | National total | T1 total | T2 total | National MAE | T1 MAE | T2 MAE | T1 bias % | T2 bias % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Sodankylä | 1995 | 365 | 560.10 | 563.68 | 652.30 | 545.10 | 0.029 | 0.288 | 0.062 | +16.46 | -2.68 |
+| Helsinki | 1995 | 365 | 548.80 | 548.70 | 582.20 | 577.10 | 0.044 | 0.167 | 0.112 | +6.09 | +5.16 |
+| Apukka | 1995 | 365 | 508.20 | 512.27 | 553.90 | 512.10 | 0.048 | 0.168 | 0.038 | +8.99 | +0.77 |
+| Kiruna | 1993 | 365 | 606.90 | 616.34 | 875.10 | 600.70 | 0.457 | 0.768 | 0.031 | +44.19 | -1.02 |
+| Östersund | 1993 | 365 | 521.30 | 595.33 | 726.00 | 542.00 | 0.410 | 0.592 | 0.083 | +39.27 | +3.97 |
+| Stockholm | 1993 | 365 | 608.50 | 595.62 | 634.70 | 601.40 | 0.502 | 0.098 | 0.121 | +4.31 | -1.17 |
+| Tromsø | 2020 | 366 | 1335.20 | 1663.00 | 1331.60 | 1332.50 | 1.003 | 0.260 | 0.249 | -0.27 | -0.20 |
+| Bergen | 2020 | 366 | 3054.80 | 3343.80 | 3780.70 | 3311.70 | 0.952 | 2.013 | 0.791 | +23.76 | +8.41 |
+| Bøverdal | 2020 | 366 | 622.10 | 791.00 | 1261.90 | 634.80 | 0.461 | 1.766 | 0.072 | +102.85 | +2.04 |
+| Fokstugu | 2020 | 366 | 442.60 | 570.10 | 928.80 | 457.00 | 0.354 | 1.470 | 0.056 | +109.85 | +3.25 |
+| Finsevatn | 2020 | 366 | 1290.80 | 1795.20 | 2807.30 | 1273.30 | 1.521 | 4.242 | 0.108 | +117.49 | -1.36 |
+
+Type 2 RR has lower absolute annual bias at 11/11 stations and lower daily MAE at 10/11 (Stockholm exception). Mean absolute annual bias across stations is approximately 2.73% for Type 2 versus 43.05% for Type 1; these are unweighted station averages, not spatially representative regional error. Bøverdal (700 m), Fokstugu (973 m) and Finsevatn (1210 m) Type 1 totals exceed gauge observations by 103%, 110% and 117%; Type 2 biases are +2.04%, +3.25% and −1.36%. Do not introduce an altitude-based switch. Type 1 elevation adjustments and gauge undercatch may explain some differences; better gauge reproduction does not establish true mountain precipitation. Investigate gauge catch and independent off-station data. Type 2 has rare significant daily discrepancies, e.g. Sodankylä 1995-10-28 (23.3 observed vs 7.2 grid) and Helsinki 1995-07-19 (0.4 vs 19.5); adjacent days did not reveal a simple one-day shift. Bergen Type 2 annual bias +8.41%; retain uncertainty.
+
+### Daily mean temperature and freezing diagnostic
+
+Bias = mean(grid minus station); MAE = mean absolute daily difference, °C. National comparison = FMI Tday or GridClim tas; Norwegian national grid temperature not evaluated in this experiment.
+
+| Station | T1 bias | T1 MAE | T2 bias | T2 MAE | Wet days | T1 sign disagreements | T2 sign disagreements | T1 observed RR on disagreement days (mm) | T2 observed RR on disagreement days (mm) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Sodankylä | -0.029 | 0.042 | -0.038 | 0.298 | 231 | 0 | 3 | 0.00 | 5.10 |
+| Helsinki | -0.142 | 0.147 | -0.519 | 0.620 | 185 | 1 | 5 | 0.60 | 4.30 |
+| Apukka | +0.029 | 0.032 | +0.324 | 0.528 | 186 | 0 | 1 | 0.00 | 0.20 |
+| Kiruna | +0.047 | 0.052 | -0.035 | 0.509 | 181 | 0 | 0 | 0.00 | 0.00 |
+| Östersund | +0.138 | 0.138 | -0.173 | 0.380 | 143 | 0 | 0 | 0.00 | 0.00 |
+| Stockholm | -0.687 | 0.687 | -0.581 | 0.598 | 171 | 5 | 4 | 15.10 | 13.90 |
+| Tromsø | +0.040 | 0.437 | +0.339 | 0.512 | 271 | 8 | 10 | 23.60 | 49.90 |
+| Bergen | -0.581 | 0.582 | -1.148 | 1.166 | 282 | 0 | 3 | 0.00 | 25.80 |
+| Bøverdal | -1.511 | 1.511 | -1.935 | 2.258 | 226 | 27 | 42 | 85.40 | 137.60 |
+| Fokstugu | -0.213 | 0.213 | -0.673 | 0.764 | 231 | 2 | 8 | 2.40 | 4.50 |
+| Finsevatn | -0.929 | 0.929 | -0.692 | 1.273 | 283 | 15 | 21 | 55.80 | 96.60 |
+
+Type 1 TG lower daily MAE at 10/11 stations. Unweighted mean station MAE, recalculated from individual reported results: 0.434°C vs 0.810°C (Type 2), a 46.4% reduction. Total wet station-days 2,390; Type 1 and Type 2 differ from the observed daily mean freezing classification on 58 and 97 of these days respectively, associated with 182.9 vs 337.9 mm of observed precipitation. A sign disagreement is (observed mean ≤ 0°C) differing from (grid mean ≤ 0°C), not measured rain/snow phase. Stockholm Type 1 is colder (−0.687°C bias) than Type 2 (−0.581°C); Bøverdal Type 1 still −1.511°C, with 85.4 mm precipitation on 27 disagreement days. Finsevatn cold bias worsens from −0.692°C to −0.929°C even though MAE improves. Retain these exceptions for elevation/coastal and precipitation-phase tests.
+
+### Extraction, time windows and quality
+
+- Both RR and TG have dimensions time,Y,X = 1,2020,1550 per tested file, native LAEA (+lat_0=52, +lon_0=10, +x_0=4321000, +y_0=3210000; GRS80). Sample nearest projected cell. Preserve release, interpolation variant, coordinates, selected cell and distance, native units, bounds and any source flags. RR kg/m² is numerically mm liquid equivalent; TG Kelvin minus 273.15 gives Celsius; negative Celsius is valid. TN and TX are available but untested.
+- RR and TG nominal interval is previous 06 UTC to labeled file date 06 UTC. FMI RRday and SMHI precipitation label the *start* date D, so use NGCD file D+1 (e.g. Finnish 1995-12-31 -> 1996-01-01). Norway Frost PT6H labels the *end* date D: use file D. Validate actual time bounds rather than the console label. Finnish and Swedish daily station temperature windows differ from 06–06; use same RR-linked comparison date, record mismatch, do not treat 75/25 adjacent mean proxy as observed truth.
+- Type 1 RR time coordinate erroneously decoded as 1900 on tested files; bounds confirm the intended date. Type 1 TG tested files have a per-file time epoch and zero raw time with unitless bounds encoded against 1900; inherited per-file epoch misdecodes bounds. Apply explicit 1900 epoch only for the confirmed metadata pattern, validate exact intended window, preserve original units/raw bounds, reject inconsistent records. Capture metadata before closing NetCDF handles.
+- Frost PT6H temperature quality code 2 for all tested records; midnight observations generally have better quality codes and nearly identical annual means, which is not proof of daily agreement. Preserve flags; shared observations in interpolation grids prevent independent validation. Some precipitation flags require further screening; reproduce metrics with quality-policy sensitivity.
+- Evidence: console results from compare_precip_year.py, compare_precip_sweden.py, compare_precip_norway.py, compare_precip_mountains.py, compare_temp_finland.py, compare_temp_sweden.py, compare_temp_norway.py and corresponding *_type1.py; workbook NGCD Precipitation and NGCD Temperature tabs. Data acquisition scripts test_thredds*.py cache by source release, variable, type, date and station group; no redownload needed for replay.
+
+### Next experiments and cache organization
+
+1. Validate fresh snowfall separately from net snow-depth change. Use RR Type 2 and TG Type 1 as initial inputs; experimental wet-bulb phase fraction and variable snow/liquid ratio also need coincident humidity, wind and pressure. Obtain these separately, match accumulation windows, retain source and uncertainty. Daily averages may miss mixed-phase or timing effects; validate against measured fresh snowfall/phase on held-out sites and years, use snow depth only as a plausibility check.
+2. Retain source-specific data acquisition: Denmark DMI and Iceland IMO grids are leads, not yet validated here; verify availability, history and access. National snow-depth products remain separate.
+3. Agreed experimental directory plan (migration pending): move caches to early-testing/cache (provider-specific subdirectories ngcd and fmi, preserving NGCD version/variable/group and file identities); separate climate/precip, climate/temps, climate/snowfall and reusable climate/common helpers. Centralize root paths in early-testing/common/paths.py; use root-relative absolute paths, not current working directory. Inventory imports and reference files, stop active downloaders before moving, verify identical cache counts/contents and replay cached comparisons. Shared reference CSV/XML files must remain accessible to both temperature and precipitation. No cache invalidation or redownload solely for reorganization.
