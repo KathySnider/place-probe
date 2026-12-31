@@ -1,7 +1,7 @@
 # Place Probe — Climate Data Design and Decision Log
 
 **Initial record:** 2026-12-26  
-**Updated:** 2026-12-28 (NGCD station-year evaluation and experimental source selection)  
+**Updated:** 2026-12-28 (NGCD evaluation, central cache migration and Tromsø snowfall experiments)  
 **Status:** Coordinate-first design agreed in discussion; implementation and source validation pending.  
 **Companion:** [Phase 0 — Geographic Discovery and Population Geography](https://chatgpt.com/library?file_id=libfile_fde3_f-e8da63c6e3bc8191a9691f29136acbdc_403bcfb8a1a481918134c2ec81b3cbc9&account_id=personal)
 
@@ -65,7 +65,7 @@ Refresh inventories incrementally; cache available metadata and fetched data, re
 | ERA5 / ERA5-Land | Grid selection by lat/lon | Atmospheric variables, SWE and modeled snow comparison; observed snowfall discrepancies |
 | PRISM | Raster sampling | CONUS precipitation comparison |
 | Daymet | Point/grid | North America temperature, precipitation and SWE comparison |
-| seNorge | NVE GTS API: WGS84 lon/lat -> EPSG:25833 UTM 33N x/y; sample 1 km cells | Promising regional modeled fresh snow and depth; national precipitation comparator; NGCD Type 2 selected for Nordic experiments |
+| seNorge | NVE GTS API: WGS84 lon/lat -> EPSG:25833 UTM 33N x/y; sample 1 km cells | Promising regional modeled fresh snow and depth; national precipitation comparator; corrected precipitation candidate for physical snowfall estimation (section 13) |
 | NOAA GHCN-Daily | Station coordinate inventory, then native station ID | Fresh snow and depth where available |
 | ECCC Canada | Proximity search or local station inventory | Fresh snow and snow depth; known station gaps |
 | DWD Germany | Station description inventory and historical station files | Observed snowfall candidate |
@@ -305,4 +305,77 @@ Type 1 TG lower daily MAE at 10/11 stations. Unweighted mean station MAE, recalc
 
 1. Validate fresh snowfall separately from net snow-depth change. Use RR Type 2 and TG Type 1 as initial inputs; experimental wet-bulb phase fraction and variable snow/liquid ratio also need coincident humidity, wind and pressure. Obtain these separately, match accumulation windows, retain source and uncertainty. Daily averages may miss mixed-phase or timing effects; validate against measured fresh snowfall/phase on held-out sites and years, use snow depth only as a plausibility check.
 2. Retain source-specific data acquisition: Denmark DMI and Iceland IMO grids are leads, not yet validated here; verify availability, history and access. National snow-depth products remain separate.
-3. Agreed experimental directory plan (migration pending): move caches to early-testing/cache (provider-specific subdirectories ngcd and fmi, preserving NGCD version/variable/group and file identities); separate climate/precip, climate/temps, climate/snowfall and reusable climate/common helpers. Centralize root paths in early-testing/common/paths.py; use root-relative absolute paths, not current working directory. Inventory imports and reference files, stop active downloaders before moving, verify identical cache counts/contents and replay cached comparisons. Shared reference CSV/XML files must remain accessible to both temperature and precipitation. No cache invalidation or redownload solely for reorganization.
+3. Experimental directory plan (migration completed for the tested scripts and caches): move caches to early-testing/cache (provider-specific subdirectories ngcd and fmi, preserving NGCD version/variable/group and file identities); separate climate/precip, climate/temps, climate/snowfall and reusable climate/common helpers. Centralize root paths in early-testing/common/paths.py; use root-relative absolute paths, not current working directory. Inventory imports and reference files, stop active downloaders before moving, verify identical cache counts/contents and replay cached comparisons. Shared reference CSV/XML files must remain accessible to both temperature and precipitation. No cache invalidation or redownload solely for reorganization.
+
+
+## 13. Fresh snowfall model and corrected precipitation experiments — 2026-12-28
+
+### Experimental protocol
+
+Use the shared, importable snowfall model in climate/snowfall/snow_model.py so a change to phase or snow density is explicit and reproducible across providers. Precipitation is liquid equivalent in mm, temperature in °C, relative humidity as a fraction, surface pressure in hPa, and wind in m/s. The experimental phase fraction is clamp((1 − wet-bulb °C)/2, 0, 1); the wet-bulb solver uses a psychrometric approximation. Frost RH relative to water is a working assumption; CHELSA humidity uses ice below freezing in the existing experiment. Snowfall liquid equivalent is precipitation × snow fraction; snowfall depth is that liquid equivalent × snow/liquid ratio. Experimental fresh-snow density = clamp(109 + 6 × temperature + 26 × sqrt(wind), 50, 450) kg/m³; SLR = 1000 / density. Keep this formula and its coefficient unchanged as the baseline, not a validated universal physical relationship.
+
+Tromsø Frost station SN90450 (69.6537°N, 18.9368°E, 100 m), calendar 2020: RR and TG end-date labels cover previous 06 UTC through date 06 UTC. Hourly RR labels the ending hour; use the beginning atmospheric sample in the hourly approximation. Daily temperature uses PT6H (all quality code 2), annual mean 4.092°C; midnight mean 4.093°C is not a daily alignment substitute. Daily Frost precipitation 1,335.20 mm (366/366); hourly sums 1,335.30 mm (366/366; MAE 0.001 mm); hourly-derived daily TG mean 4.089°C (daily MAE 0.089°C). Hourly T, RR, RH and surface pressure each 8,784/8,784 quality-0 records; wind 8,784/8,784 returned, 8,775 accepted (codes 0/1). Daily atmospheric input coverage 365/366 using >=23 accepted hours per element; Oct 25 lacks sufficient wind (22 hours); 3.9 mm precipitation excluded. RH daily mean about 76.7%, wind 3.421 m/s, pressure 990.712 hPa. Hourly model excludes five additional dates with missing atmospheric samples during precipitation.
+
+Fresh snowfall reference has 223/366 accepted daily records (codes 0:57, 1:2, 2:164), a 242.91-inch subtotal, **not** a complete measured annual total. No assumption that absent summer records are zero. Use only identical dates for model comparisons, including observed zeros. The quality 0/1 subset of 59 days has 27.17 inches observed, Frost-input model 16.98 inches (-37.5%) and NGCD-input model 13.57 inches (-50.0%). These subset and full-record differences do not establish which instrument or model is wrong.
+
+### Daily versus hourly model (219 common reference days)
+
+| Method | SWE (in) | Estimated snow (in) | Bias | Daily MAE (in) | Effective SLR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Station daily | 20.85 | 142.66 | -38.37% | 0.569 | 6.84 |
+| Hourly-derived daily | 20.70 | 141.73 | -38.78% | 0.574 | 6.85 |
+| Hourly phase only | 20.10 | 137.44 | -40.63% | 0.578 | 6.84 |
+| Fully hourly | 20.10 | 140.25 | -39.41% | 0.571 | 6.98 |
+
+Observed fresh snow on these identical 219 dates = 231.50 in; common model-input days = 360/366. Daily reference total differs from the 223-day comparison, so do not compare the raw totals across samplings. The more detailed hourly calculation did not resolve the low modeled snowfall in this pilot; retain daily modeling for aggregate estimates provisionally, and test mixed-phase events separately.
+
+### Density/wind sensitivity (no calibration adopted)
+
+| Wind coefficient | Tromsø Frost snow (in) | Tromsø NGCD snow (in) | Stampede Pass bias | Flagstaff bias | Revelstoke bias |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 26 | 148.99 | 131.99 | +10.2% | -10.7% | -35.5% |
+| 19.5 | 163.18 | 144.44 | +15.7% | -3.4% | -32.4% |
+| 13 | 180.41 | 159.53 | +22.0% | +5.3% | -29.6% |
+| 6.5 | 201.84 | 178.23 | +29.1% | +15.9% | -27.4% |
+| 0 | 229.26 | 202.08 | +37.2% | +29.3% | -25.3% |
+
+Tromsø uses 223 matched reference dates. CHELSA comparisons use 31 days each: Stampede Pass Dec 1984 (114.76 in observed), Flagstaff Dec 1984 (28.74 in), Revelstoke Dec 1990 (89.45 in). Lower wind coefficient increases estimated snowfall but does not improve every site. Do not tune a universal parameter from four cases. Apparent SLR among 38 near-all-snow events varied with wind; samples are small and gauge catch, accumulation, drift and density are confounded. A snow-with-zero-precipitation check found only one day (Nov 26, 1 cm); no evidence of systematic double counting by the observer. Shared station RR and interpolated RR agreement does not establish independent accuracy.
+
+### Corrected seNorge precipitation: direct THREDDS vs NVE GTS
+
+| RR source | Annual 2020 total (mm) | Difference from Frost |
+| --- | ---: | ---: |
+| Frost | 1335.20 | 0% |
+| NGCD Type 2 (26.09) | 1332.50 | -0.20% |
+| NVE GTS seNorge rr | 1663.00 | +24.55% |
+| MET Norway seNorge_2018 direct rr (23.11) | 1642.09 | +22.98% |
+
+All 366 daily values available. Direct archive global version 23.09, RR variable version 23.11, [release DOI](https://doi.org/10.5281/zenodo.8254460). Archive OPeNDAP: https://thredds.met.no/thredds/dodsC/senorge/seNorge_2018/Archive/seNorge2018_2020.nc. Direct RR native kg/m² numerically equals mm liquid equivalent; UTM zone 33, station coordinates 652672.13, 7732175.64 m; cell center 652500, 7732500 m, index (Y=267, X=727), 367.2 m away. Time bounds and all 366 ending dates at 06 UTC verified. NVE and direct annual totals differ by -20.91 mm (-1.26% relative to NVE), but daily MAE 0.474 mm; only 163/366 within 0.1 mm (small floating-point tolerance). Largest daily differences: Oct 30 -5.61 mm, May 8 -3.76, Mar 22 +3.37, Jan 2 +3.28, Aug 16 -2.91 (direct minus NVE). Do not treat the two access routes as identical series or attribute all RR differences solely to undercatch. Direct RR is the adjusted precipitation candidate; unadjusted RRa from the same release is not yet extracted. NVE's exact release/correction equivalence remains unverified.
+
+### Snowfall impact, all six inputs on the same 223 reference dates
+
+All use identical Frost RH, wind, pressure, wet-bulb fraction and density coefficient 26. Reported bias and MAE use the daily fresh-snow reference, not annual precipitation.
+
+| RR + TG source | SWE (in) | Estimated snow (in) | Bias | Daily MAE (in) |
+| --- | ---: | ---: | ---: | ---: |
+| Frost + Frost | 21.79 | 148.99 | -38.67% | 0.587 |
+| NGCD RR2 + TG1 | 19.27 | 131.99 | -45.66% | 0.617 |
+| NVE RR + Frost | 30.44 | 208.34 | -14.23% | 0.489 |
+| NVE RR + NGCD TG1 | 27.49 | 188.20 | -22.53% | 0.524 |
+| THREDDS RR + Frost | 31.08 | 213.02 | -12.31% | 0.514 |
+| THREDDS RR + NGCD TG1 | 28.22 | 193.31 | -20.42% | 0.547 |
+
+Observed = 242.91 in. Direct corrected RR with Frost TG closes about 68% of the original Frost-model snowfall deficit; direct RR with NGCD TG1 closes about 55% of the original NGCD-model deficit. Direct RR has lowest absolute cumulative bias; NVE RR + Frost TG has lowest daily MAE. Changing precipitation alone substantially improves this pilot, without retuning SLR. Undercatch is a plausible explanation, not isolated causation; phase, measurement quality, gauge exposure and interpolation may also contribute. Do not select a production source from this single station-year.
+
+**Provisional source policy:** NGCD Type 2 RR for gauge-equivalent precipitation agreement, Type 1 TG for daily temperature in Norway/Sweden/Finland. For physical fresh snowfall in Norway, retain seNorge corrected RR as a strong candidate for further validation; keep NGCD, Frost and NVE comparisons. No altitude-only rule. Direct snowfall/depth products remain separate. Do not conflate total precipitation, solid water equivalent and fresh snow depth.
+
+### Next experiments
+
+1. Retrieve unadjusted RRa from the same seNorge_2018 RR 23.11 release by point extraction, if available. Verify version, units, CRS, coordinates and time bounds; avoid downloading full multi-decade grids solely for one station. Compare RR and RRa on common dates with the unchanged model to isolate the published adjustment. If unavailable, contact provider; do not infer it by subtracting NGCD.
+2. Test additional station-years and independent/off-station sites, especially maritime, inland, mountain and borderline-freezing climates. Audit gauge/shield and snowfall measurement methods and quality flags; distinguish correction for true precipitation from reproducing gauge values. Separate fitting/calibration from held-out evaluation.
+3. Assess phase using independent snow/rain occurrence or precipitation-phase records where available. Test alternative density methods and humidity conventions only with clearly identified changes.
+4. Record observed, modeled and missing days separately. Keep daily modeling for aggregate experiments unless additional evidence supports hourly complexity.
+
+### Reproducibility and implementation
+
+Centralized experimental caches under early-testing/cache/{ngcd,fmi,smhi,smhi_grid,chelsa,frost,senorge,imo}; shared path definitions in early-testing/common/paths.py; code under climate/precip, climate/temps, climate/snowfall. Cache migration verified by file counts and replay; initial clean repository migration commit b1e16b9. Exclude caches and credentials from version control. Preserve raw hourly and daily Frost responses; cache derived date-value maps separately. NVE cache SN90450_2020_nve_rr.json; direct archive cache SN90450_2020_senorge2018_rr_23.11.json includes source URL, variable/version, cell, coordinates, distance, units and daily values; atomic write. Relevant scripts: fetch_frost_hourly_snow_inputs.py, fetch_frost_hourly_precip_temp.py, frost_daily_inputs.py, compare_snowfall_norway.py, compare_snowfall_hourly_norway.py, test_senorge_thredds.py, test_chelsa_snowfall.py. Evidence: local console outputs from experiments on 2026-12-28; companion workbook Snowfall Model Tests.
