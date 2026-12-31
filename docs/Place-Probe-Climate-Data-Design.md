@@ -1,8 +1,8 @@
 # Place Probe — Climate Data Design and Decision Log
 
 **Initial record:** 2026-12-26  
-**Updated:** 2026-12-29 (US population geography, PRISM/Daymet/CHELSA and NOAA station screening)  
-**Status:** Coordinate-first design piloted in nine US towns; PRISM selected as the initial CONUS temperature/precipitation provider. Snowfall and other regions require further validation.  
+**Updated:** 2026-12-30 (bulk NOAA snowfall normals, Washington coverage and climate-aware station selection)  
+**Status:** Coordinate-first design piloted in nine US towns; PRISM selected as the initial CONUS temperature/precipitation provider. Bulk NOAA snowfall acquisition and climate-aware station selection piloted; a reliable model fallback and broader regional validation remain open.  
 **Companion:** [Phase 0 — Geographic Discovery and Population Geography](https://chatgpt.com/library?file_id=libfile_fde3_f-e8da63c6e3bc8191a9691f29136acbdc_403bcfb8a1a481918134c2ec81b3cbc9&account_id=personal)
 
 This is a living design record for the new Place Probe project, not a change to the existing Place Picker application. It records decisions, proposed implementation approaches, experimental evidence and open questions. Keep source-specific processing in the snow research workbook as well; the workbook holds test results and adapter-level rules, while this document explains the architecture and why decisions were made.
@@ -55,6 +55,7 @@ Refresh inventories incrementally; cache available metadata and fetched data, re
 - Prefer observed data for suitable targets; distinguish direct observations, observation-derived quantities, and model estimates. Where no suitable station exists, choose a validated regional or global grid/model with explicit provenance and lower confidence as appropriate; do not return a fabricated zero.
 - Evaluate competing candidates, including valley stations rather than nearby high mountain sites. Revelstoke town and ski area illustrate why elevation and population location matter. Do not assume one station is best for every variable.
 - Retain reason codes for rejection/selection, distance, elevation difference, coverage, and any transformations. Source choice and uncertainty must be explainable in the application.
+- Keep observation quality (station flags, years and completeness) distinct from geographic representativeness (distance, terrain and climate similarity). A standard normal at an unsuitable site does not automatically outrank a provisional normal at a representative site. January PRISM climate screening improved held-out station agreement in the US pilot (section 15); this is not a production threshold calibration.
 - Final scoring weights, distance limits, elevation tolerances, multi-station blending and completeness thresholds are open design/validation decisions, not production defaults established here.
 
 ## 4. Source access and geographic selection
@@ -434,3 +435,108 @@ GHCN-Daily raw SNOW coverage for 1991–2020: Cle Elum 1,491/10,958 accepted day
 - Pilot scripts in early-testing/geography (and common/us_test_places.py): test_osm_centers, test_smod_centers, test_smod_clusters, test_population_centers, test_truckee_population, test_elevations, compare_prism_locations, compare_daymet_prism, test_noaa_nearby_stations, fetch_noaa_normals, test_ghcn_snow_coverage, compare_prism_noaa, compare_daymet_noaa, test_chelsa_monthly_metadata, test_chelsa_bioclim, compare_chelsa_noaa. Caches under early-testing/cache/{osm,ghsl,usgs,prism,daymet,noaa,chelsa}; no raw files in Git. NOAA normals inventory and station IDs, historical normal flags, station sampling metadata and actual comparison results retained in the provider caches.
 - Reference access: [PRISM normals](https://ftp.prism.oregonstate.edu/), [Daymet point API](https://daymet.ornl.gov/single-pixel/api/data), [NOAA annual/seasonal normals](https://www.ncei.noaa.gov/data/normals-annualseasonal/), [GHCN Daily](https://www.ncei.noaa.gov/pub/data/ghcn/daily/), [CHELSA historical rasters](https://os.zhdk.cloud.switch.ch/chelsav2/GLOBAL/climatologies/1981-2010/bio/). Results are from the locally run pilot, not independently reproduced here.
 - Presentation-ready decisions: coordinate separation and populated geography; PRISM primary CONUS temperature/precipitation; NOAA observed snow where suitable; explicit regional fallbacks, coverage and uncertainty. Next: same-period CHELSA comparison when access permits, Canadian reference checks, daily/seasonal climate tests, independent snow/phase validation, and implementation of provider/worker contracts.
+
+
+## 15. US snowfall station availability and climate-aware selection — 2026-12-30
+
+### Bulk NOAA acquisition: dataset-level worker, not per-place requests
+
+Acquire NOAA 1991–2020 monthly precipitation/snow normals once per release. The tested archive is [us-climate-normals_1991-2020_v1.0.1_monthly_precipitation_by-variable_c20230404.tar.gz](https://www.ncei.noaa.gov/data/normals-monthly/1991-2020/archive/us-climate-normals_1991-2020_v1.0.1_monthly_precipitation_by-variable_c20230404.tar.gz), 20,620,010 bytes. A worker can stage and validate a release, extract just the required inventory and normal tables, normalize station IDs and metadata, then publish the new usable release atomically. Retain the last valid release if an update fails; retain provenance and historic published normals, not redundant per-town copies of the same station. Local experiment used `early-testing/cache/noaa/normals_1991-2020_v1.0.1/`.
+
+| Extracted file | Bytes |
+| --- | ---: |
+| mly_inventory_30yr.txt | 1,292,494 |
+| sea-snow-normal-custom-30yr.csv | 581,122 |
+| mly-snow-normal-custom-30yr.csv | 2,552,669 |
+| ann-snow-avgnds-custom-30yr.csv | 857,600 |
+| ann-snwd-avgnds-custom-30yr.csv | 632,494 |
+| mly-prcp-normal-custom-30yr.csv | 6,672,989 |
+| sea-prcp-normal-custom-30yr.csv | 1,518,402 |
+
+Join GHCN_ID to the inventory (coordinates, elevation in meters, state, name); use geodesic distances, preserve provider identity, raw flags, number of years, release, requested reference period, variable and units. The custom-unit snowfall normal is inches of fresh snowfall, not SWE or ground depth. The seasonal table includes ANN-SNOW-NORMAL and its measurement/completeness flags and years, plus MAM, JJA, SON and DJF. Do not assume seasonal/monthly values or years aggregate identically when coverage differs. Truckee RS (USC00049043) reproduced the earlier API value of 206.6 in P/16; DJF 135.7 in, MAM 54.8 in, JJA 0.9 in, SON 15.2 in. Acquisition and normalized station lookup do not depend on Picker's incomplete per-town cache.
+
+All 5,749 annual snowfall records in the extracted file had nonnegative values and inventory metadata, of which 779 (13.6%) were S (standard) and 4,970 (86.4%) P (provisional). A provisional normal includes a shorter and/or incomplete record under the provider's rules; preserve flags and years, and never treat it as equivalent to a full 30-year series. NOAA's definitions are in the [normal-period documentation](https://www.ncei.noaa.gov/data/normals-annualseasonal/1991-2020/doc/Readme_By-Variable_By-Station_Normals_Files.txt). The availability count is for the entire extracted archive, not a count restricted to Washington or CONUS.
+
+### Washington coverage test — 639 Census places
+
+Screen all 639 Washington places against published annual snowfall normals, using the seven established boundary population centers, 582 verified OSM locality points and 50 Census fallbacks. This is a discovery/proximity test, not a recommendation for production coordinates or station suitability. In production use the Phase 0 representative geography and record its version. Use the station inventory rather than issuing per-place NOAA requests.
+
+| Maximum radius | Any P/S normal | Percent of places | S only | Percent of places |
+| ---: | ---: | ---: | ---: | ---: |
+| 5 km | 101 | 15.8% | 1 | 0.2% |
+| 10 km | 224 | 35.1% | 14 | 2.2% |
+| 20 km | 449 | 70.3% | 48 | 7.5% |
+| 30 km | 556 | 87.0% | 84 | 13.1% |
+| 50 km | 619 | 96.9% | 142 | 22.2% |
+
+83 places lack a station with an annual P/S normal within 30 km, including Roslyn, Cle Elum, Easton, Ellensburg and Darrington; 20 lack one within 50 km. Wider radii improve proximity coverage but do not establish representativeness, particularly across mountain barriers. Do not silently label a missing normal as zero snow. Flag Census-coordinate fallback independently from the station assessment.
+
+### Winter climate similarity, nine-town pilot
+
+Sample January PRISM 1991–2020 ppt and tmean monthly normals at each of the nine previously tested populated centers and all NOAA P/S annual-snowfall station candidates within 50 km. Two 30-arcsecond raster archives (`prism_ppt_us_30s_202001_avg_30y.zip`, 55.7 MiB, and `prism_tmean_us_30s_202001_avg_30y.zip`, 57.2 MiB) support 57 unique locations (nine towns and 48 deduplicated stations). Process each raster once, in its native CRS; convert temperature to °F and precipitation to inches for the comparison. Use the original nine USGS population-center elevation measurements for consistency (temporarily embedded in the experiment; replace with versioned Phase 0 output for production).
+
+| Town | Nearby P/S candidates ≤50 km | Promising station ID | Annual fresh snow (in) | Flag/years | Distance (km) | Elev. difference (ft) | January temp difference (°F) | January precip difference |
+| --- | ---: | --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Flagstaff | 7 | USW00003103 | 90.10 | P/22 | 6.27 | -2 | -0.20 | +11.2% |
+| Truckee | 12 | USC00049043 | 206.60 | P/16 | 1.33 | -161 | +0.07 | -0.1% |
+| Telluride | 7 | USC00058204 | 130.80 | P/21 | 5.26 | -128 | +1.23 | -21.3% |
+| Marquette | 5 | USW00014838 | 102.00 | P/19 | 2.04 | -99 | +0.65 | +0.1% |
+| Duluth | 5 | USW00014913 | 90.20 | S/29 | 9.97 | +373 | -1.71 | +0.7% |
+| Fargo | 5 | USW00014914 | 51.40 | S/29 | 7.35 | -4 | -0.13 | +1.4% |
+| Bend | 3 | USC00350694 | 21.60 | P/10 | 1.42 | +9 | -0.03 | -1.5% |
+| Leavenworth | 4 | USC00454572 | 80.20 | P/14 | 4.28 | -55 | +0.17 | +10.2% |
+| Roslyn | 1 | None suitable identified | — | — | — | — | — | — |
+
+Differences are station minus town; percentages use town precipitation as denominator. Candidates are qualitative preliminary choices, not the output of a finalized selector. Telluride's -21.3% ppt difference, for example, is just outside the later symmetric ratio screen (minimum 0.80 of target). Do not present the eight numbers as validated town snowfall normals.
+
+Truckee RS matches January temperature and ppt closely; Donner Memorial is closer in elevation but 32.3% wetter in January and reports 182.9 in annual snow; Boca has a standard 26-year normal but is 28.1% drier and reports 98.4 in. Marquette's nearby 102 in provisional reference is a closer match to the inhabited point than the higher-elevation standard station reporting 196.8 in. Fargo's standard airport and provisional Moorhead reference are both similar in climate and elevation (51.4 vs 52.7 in). Roslyn's only candidate (Leavenworth 3 S) is 44.45 km away, 1,124 ft lower and 31.0% drier in January despite identical PRISM mean temperature at displayed precision; do not use it automatically. These comparisons support retaining climatic similarity separately from observation quality.
+
+### Leave-one-station-out validation
+
+Treat each of the 48 deduplicated annual-normal stations as an unknown town, hide its own snowfall normal, and select the closest eligible *other* station from the sampled inventory. Six targets have standard normals. Compare three nested experimental rules:
+
+- Distance: within 50 km.
+- Elevation: distance rule plus absolute elevation difference ≤500 ft.
+- Climate: elevation rule plus absolute January mean temperature difference ≤2°F and symmetric positive precipitation ratio (larger/smaller) ≤1.25, equivalent to candidate/target ratio 0.80–1.25.
+
+These thresholds are a pilot, not agreed production limits; no fit or calibration performed. Use the unmodified annual snowfall normal of the selected station; no regression, interpolation or scaling. Coverage is 48/48 for distance, 43/48 for elevation, 32/48 for climate. Compare error on identical reference sets so rejecting difficult cases cannot by itself account for the improvement.
+
+| Comparison set | Method | Targets | Bias (in) | MAE (in) | RMSE (in) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Distance vs elevation | Distance | 43 | +14.63 | 32.55 | 43.34 |
+| Distance vs elevation | Elevation | 43 | +7.82 | 28.50 | 41.76 |
+| All three (identical targets) | Distance | 32 | +12.65 | 29.13 | 40.21 |
+| All three (identical targets) | Elevation | 32 | +4.78 | 21.03 | 29.76 |
+| All three (identical targets) | Climate | 32 | +0.51 | 17.34 | 26.58 |
+| S-only, all three | Distance | 4 | -31.03 | 33.48 | 50.43 |
+| S-only, all three | Elevation | 4 | -23.25 | 25.70 | 40.66 |
+| S-only, all three | Climate | 4 | -23.25 | 25.70 | 40.66 |
+
+Bias = prediction minus reference annual snow; MAE/RMSE are annual inches. On the common 32 targets, adding elevation improves MAE, then climate screening improves it further (40.5% reduction relative to nearest distance overall). Relative to distance, 13 targets improved, one worsened and 18 were unchanged. This is an exploratory station-normal agreement test. Actual snowfall normals are not independent ground truth for town-wide snow; 42/48 are provisional, candidate locations are geographically clustered and the inventory is limited to previously sampled candidates. The four-standard-target comparison does not show incremental climate improvement beyond elevation. January conditions are a proxy for the full snowfall season; station corrections, data coverage, relocation, lake effect, terrain and storm patterns can still matter. PRISM may incorporate some of the same station observations. Do not extrapolate the percentage improvement nationwide or tune cutoffs on these same cases.
+
+A secondary calculation from the printed individual predictions shows why abstention matters:
+
+| Screening group | Targets | Distance-only MAE (in) |
+| --- | ---: | ---: |
+| Pass elevation and climate | 32 | 29.13 |
+| Pass elevation, fail climate | 11 | 42.49 |
+| Fail elevation | 5 | 89.18 |
+
+The screening identifies harder cases in addition to improving common-target estimates. A fallback to elevation/distance alone would provide more answers but not necessarily defensible ones. For example, the 11 elevation-only cases have 50.25 in MAE under the elevation rule (worse than distance for this subset). Do not automatically publish those estimates just because no better observation exists.
+
+### Provisional Phase 1 decision and next steps
+
+1. Use bulk NOAA normal inventories for US station discovery; prefer a representative observed normal, standard when suitable, otherwise a clearly labeled provisional normal. Geographic/climatic fit and observation quality are separate evidence dimensions, not interchangeable.
+2. For snowfall-station selection use proximity, elevation, winter climate, terrain context and observation quality. Keep candidates and rejection reasons. Use same-period PRISM seasonal/monthly climate as appropriate and hold out other regions/stations to evaluate rules. Keep actual thresholds and any multi-station blend open. No automatic nearest-station fallback if representativeness fails.
+3. A defensible station-derived climatology or validated meteorological fresh-snow model is a candidate fallback, not yet approved; do not convert incomplete data, snow depth or SWE directly to annual fresh snowfall without evidence. If no representative observation or validated estimate exists, display unknown. Roslyn is a priority fallback/regression case.
+4. Expand the pilot using additional standard-quality records and independent regions, evaluate monthly/seasonal climate similarity (including shoulder seasons), audit actual reference years and coverage; compare future alternatives on common matched targets and report coverage as well as bias, MAE and RMSE. For January 4, present this as evidence for the architecture, not a completed national model.
+
+### Reproducibility and script ownership
+
+Experiments were run locally by the user on 2026-12-30; these records summarize the console results, not an independent rerun. The snow-specific scripts were initially in `early-testing/geography`. Proposed home is `early-testing/climate/snowfall/`:
+- `test_noaa_snow_coverage.py`: statewide annual snowfall station proximity; writes `cache/noaa/washington_snow_station_coverage.csv`.
+- `compare_snow_station_climate.py`: shared January raster sampling at towns/stations; writes `cache/prism/us_test_snow_station_climate_january.json`.
+- `test_snow_station_selection.py`: leave-one-station-out comparison; writes `cache/prism/us_test_snow_station_selection.json`.
+- Review `test_ghcn_snow_coverage.py` for the same snowfall folder (check path dependencies first). Keep general NOAA registry/acquisition helpers reusable across climate variables; keep geographic discovery, boundary association, population centers, elevation and coordinate-effect tests in geography.
+
+From climate/snowfall, change the early-testing import bootstrap from `Path(__file__).resolve().parents[1]` to `parents[2]`. Shared paths and provider-specific caches remain in their existing central directories; do not move rasters/JSON with the scripts. Re-run after moving to verify cached results are unchanged. This is a recommended organization; no local repository files were moved by this documentation update.
