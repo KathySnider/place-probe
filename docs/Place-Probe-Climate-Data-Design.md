@@ -1,8 +1,8 @@
 # Place Probe — Climate Data Design and Decision Log
 
 **Initial record:** 2026-12-26  
-**Updated:** 2026-12-28 (NGCD evaluation, central cache migration and Tromsø snowfall experiments)  
-**Status:** Coordinate-first design agreed in discussion; implementation and source validation pending.  
+**Updated:** 2026-12-29 (US population geography, PRISM/Daymet/CHELSA and NOAA station screening)  
+**Status:** Coordinate-first design piloted in nine US towns; PRISM selected as the initial CONUS temperature/precipitation provider. Snowfall and other regions require further validation.  
 **Companion:** [Phase 0 — Geographic Discovery and Population Geography](https://chatgpt.com/library?file_id=libfile_fde3_f-e8da63c6e3bc8191a9691f29136acbdc_403bcfb8a1a481918134c2ec81b3cbc9&account_id=personal)
 
 This is a living design record for the new Place Probe project, not a change to the existing Place Picker application. It records decisions, proposed implementation approaches, experimental evidence and open questions. Keep source-specific processing in the snow research workbook as well; the workbook holds test results and adapter-level rules, while this document explains the architecture and why decisions were made.
@@ -63,10 +63,10 @@ Refresh inventories incrementally; cache available metadata and fetched data, re
 | --- | --- | --- |
 | CHELSA daily | Raster sampling at coordinates | Precipitation and snow-model inputs; temperature still requires comparative validation |
 | ERA5 / ERA5-Land | Grid selection by lat/lon | Atmospheric variables, SWE and modeled snow comparison; observed snowfall discrepancies |
-| PRISM | Raster sampling | CONUS precipitation comparison |
-| Daymet | Point/grid | North America temperature, precipitation and SWE comparison |
+| PRISM | 30 arc-second normal raster sampling in native NAD83 CRS | Initial CONUS primary for temperature and total precipitation (section 14); daily and seasonal validation pending |
+| Daymet | Point/grid | North American alternative; higher annual errors than PRISM on matched US stations; Canada and other coverage to validate |
 | seNorge | NVE GTS API: WGS84 lon/lat -> EPSG:25833 UTM 33N x/y; sample 1 km cells | Promising regional modeled fresh snow and depth; national precipitation comparator; corrected precipitation candidate for physical snowfall estimation (section 13) |
-| NOAA GHCN-Daily | Station coordinate inventory, then native station ID | Fresh snow and depth where available |
+| NOAA climate normals / GHCN-Daily | Station coordinate inventory, then native station ID | Station snowfall normals preferred when representative; quality- and coverage-audited daily records for derivation; benchmark for annual temperature and precipitation |
 | ECCC Canada | Proximity search or local station inventory | Fresh snow and snow depth; known station gaps |
 | DWD Germany | Station description inventory and historical station files | Observed snowfall candidate |
 | MeteoSwiss | Station metadata CSV with coordinates/elevation; station ID | Observed snowfall candidate |
@@ -379,3 +379,58 @@ Observed = 242.91 in. Direct corrected RR with Frost TG closes about 68% of the 
 ### Reproducibility and implementation
 
 Centralized experimental caches under early-testing/cache/{ngcd,fmi,smhi,smhi_grid,chelsa,frost,senorge,imo}; shared path definitions in early-testing/common/paths.py; code under climate/precip, climate/temps, climate/snowfall. Cache migration verified by file counts and replay; initial clean repository migration commit b1e16b9. Exclude caches and credentials from version control. Preserve raw hourly and daily Frost responses; cache derived date-value maps separately. NVE cache SN90450_2020_nve_rr.json; direct archive cache SN90450_2020_senorge2018_rr_23.11.json includes source URL, variable/version, cell, coordinates, distance, units and daily values; atomic write. Relevant scripts: fetch_frost_hourly_snow_inputs.py, fetch_frost_hourly_precip_temp.py, frost_daily_inputs.py, compare_snowfall_norway.py, compare_snowfall_hourly_norway.py, test_senorge_thredds.py, test_chelsa_snowfall.py. Evidence: local console outputs from experiments on 2026-12-28; companion workbook Snowfall Model Tests.
+
+
+## 14. United States inhabited-location and climate provider pilot — 2026-12-29
+
+### Geography: change only one variable at a time
+
+The nine-place pilot compares the original Census/Picker anchor, OSM locality node and GHSL population-weighted representative point. Keep the climate dataset, period and extraction method fixed while testing coordinates. After choosing the populated point, compare datasets at that point; validate gridded values at actual NOAA station coordinates, not at the town point.
+
+Census GEOID identifies the administrative place; OSM locality node identifies the town center (useful for walkability); GHSL SMOD 2020 at 1 km identifies a settlement and the 100 m population raster weights its representative point. USGS EPQS supplies elevation. The pilot resolved eight ordinary SMOD settlements, then Truckee with a population-component fallback. Use a validated OSM locality point as a documented fallback when the population method fails, not an arbitrary administrative centroid. GHSL settlement population is not necessarily municipal population: Fargo's contiguous settlement includes neighboring jurisdictions. Large or topographically varied settlements may need representative occupied-cell samples rather than one centroid. Truckee's OSM seed was class 12 (low-density rural); its seed component population was 5,050.9, associated urban component 5,130.3 and combined selected settlement 5,814.0 (overlapping sets, not additive). The combined center is a provisional representative point, not a claim to locate every Truckee resident. OSM seed identity and plausible settlement association must be checked.
+
+| Town | GEOID | Population latitude | Population longitude | Picker elevation (ft) | OSM elevation (ft) | Population elevation (ft) | PRISM Census ppt (in) | PRISM population ppt (in) | PRISM Census mean (°F) | PRISM population mean (°F) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Flagstaff | 0423620 | 35.195820 | -111.638590 | 6833.8 | 6910.0 | 7004.9 | 19.45 | 19.98 | 48.04 | 47.75 |
+| Truckee | 0680588 | 39.321946 | -120.178724 | 6654.8 | 5816.8 | 5984.3 | 32.88 | 27.61 | 43.84 | 43.88 |
+| Telluride | 0876795 | 37.938227 | -107.815305 | 8751.5 | 8788.9 | 8774.3 | 24.24 | 24.24 | 38.59 | 38.59 |
+| Marquette | 2651900 | 46.548271 | -87.405866 | 696.4 | 668.2 | 764.3 | 29.98 | 30.12 | 42.30 | 42.03 |
+| Duluth | 2717000 | 46.813848 | -92.083121 | 972.8 | 689.6 | 1055.4 | 30.50 | 31.20 | 40.08 | 39.76 |
+| Fargo | 3825700 | 46.859222 | -96.813909 | 901.2 | 902.6 | 903.9 | 24.16 | 24.17 | 41.81 | 41.81 |
+| Bend | 4105800 | 44.054606 | -121.302418 | 3637.0 | 3624.9 | 3651.0 | 11.05 | 10.94 | 46.96 | 46.96 |
+| Leavenworth | 5338845 | 47.596509 | -120.665447 | 1170.1 | 1173.4 | 1182.5 | 20.49 | 21.34 | 49.69 | 49.50 |
+| Roslyn | 5360055 | 47.222748 | -120.995351 | 4472.9 | 2248.4 | 2251.6 | 68.01 | 36.86 | 41.14 | 45.23 |
+
+PRISM 1991–2020 normal, approximately 800 m (30 arc-second). Roslyn's original Census anchor (47.27003, -121.141205) is about 12 km from the inhabited center; changing only the point drops elevation by 2,221.3 ft using rounded displayed endpoints (the program reported -2,221.2 ft), precipitation by 31.15 in and raises annual mean temperature by 4.09°F. Truckee drops about 671 ft and 5.27 in/year precipitation; annual mean temperature changes only +0.04°F. Duluth's OSM node is substantially lower than the inhabited point. These are geographic sampling differences, not proof any grid is wrong. Roslyn and Truckee are regression cases for climate lookup; keep Census, OSM and population center distinct, and invalidate derived climate/elevation on geography version changes.
+
+### CONUS annual normals: primary provider decision
+
+Compare PRISM and Daymet on the same nine population points and 1991–2020 years. Daymet was wetter in all nine and warmer in eight. Then use NOAA station normals at native station coordinates to remove the town-location variable. From the 15,615-station inventory, screen candidates within 30 km, and for the annual-grid comparison use the tested 15 km / 500 ft geographical screen and the same S/R stations for both datasets. Preserve NOAA flags and reported years. 
+
+| Period | Variable / units | Provider | Accepted station references | Mean signed error (grid minus NOAA) | Mean absolute error |
+| --- | --- | --- | ---: | ---: | ---: |
+| 1991–2020 | Annual precipitation (in/year) | PRISM | 17 | -0.482 | 0.873 |
+| 1991–2020 | Annual precipitation (in/year) | Daymet | 17 | +1.665 | 1.866 |
+| 1991–2020 | Annual mean temperature (°F) | PRISM | 20 | +0.086 | 0.737 |
+| 1991–2020 | Annual mean temperature (°F) | Daymet | 20 | +0.915 | 1.264 |
+| 1981–2010 | Annual precipitation (in/year) | CHELSA V2.1 BIO12 | 16 | +2.507 | 2.588 |
+| 1981–2010 | Annual mean temperature (°F) | CHELSA V2.1 BIO1 | 17 | +1.915 | 2.071 |
+
+PRISM has 53% lower precipitation MAE and 42% lower temperature MAE than Daymet on paired references. Truckee's four temperature references give PRISM MAE 0.259°F and Daymet 2.232°F. PRISM is the initial preferred provider for CONUS temperature and total precipitation. Daymet remains a North American alternative and possible Canadian primary subject to Canadian tests. Alaska/Hawaii and coverage outside CONUS are not established by this pilot. Do not extrapolate the station results to seasonal extremes, daily phase or snowfall, or automatically correct all Daymet/CHELSA values by mean bias. NOAA station observations may also contribute to the grids; agreement is not independent validation, and stations sharing grid cells are correlated. 
+
+CHELSA V2.1 BIO1 and BIO12 were successfully sampled for the older NOAA normal period (19 of 21 requested stations returned; use C/S/R reference flags, excluding Q for the summaries). BIO1 raw × 0.1 − 273.15 yields °C, BIO12 raw × 0.1 yields mm. CHELSA's older-period precipitation and temperature generally exceeded their corresponding NOAA normals; notable Truckee/Boca and Flagstaff temperature errors. **Do not rank CHELSA directly against the newer PRISM/Daymet metrics.** Periods, eligible station sets, flags and potentially station locations differ. Retain CHELSA as a global fallback candidate. Standardize the three-provider comparison when identical years and common stations/coordinates/quality policy are available. Monthly archive access is unresolved (2020 404 on original route, alternate object store returned 403); a delivery problem is not a scientific finding. No global correction or cross-region rejection has been adopted.
+
+### Snowfall: observed normals first, then coverage-aware alternatives
+
+NOAA 1991–2020 snowfall normals provide plausible screened candidates for eight of nine towns, not final town-specific estimates. Flagstaff airport 90.1 in (P/22 years), Truckee RS 206.6 (P/16), Telluride 4WNW 130.8 (P/21), Marquette 102.0 (P/19), Duluth airport 90.2 (S/29), Fargo airport 51.4 (S/29), Bend 21.6 (P/10), Leavenworth 3 S 80.2 (P/14). P = provisional, S = standard; retain the actual normal flag and years. Nearby substitutes can have markedly different snowfall (Truckee Donner 182.9 in, Boca 98.4; Marquette higher-elevation station 196.8); station location and terrain matter. Roslyn lacks a usable published snowfall normal within the 30 km search. Cle Elum is 7.26 km and 352 ft below the populated point; Easton is 14.62 km and 82 ft below but on a different precipitation gradient. Do not substitute either uncritically.
+
+GHCN-Daily raw SNOW coverage for 1991–2020: Cle Elum 1,491/10,958 accepted days and Easton 2,290/10,958; zero complete calendar years at either. Easton 2006–2012 Jan–Mar coverage 631/632; April 187/210, November 128/210, December 203/217. Missing snow reports occur even on wet or unknown-precipitation days with Tmin ≤ 0°C (44 such days across seven years). Warm-season reporting gaps do not establish zero snowfall. A partial sum or a seven-year seasonal subset cannot be published as a 30-year annual snowfall normal. Retain quality flags, trace, zero, missing and estimated separately; audit observation windows, station history, PRCP and temperature before any derivation. An acceptable nearby observed normal is preferred, then a defensible station-derived climatology, then a validated regional or model estimate if available, otherwise unavailable. No universal snowfall formula or automatic imputation has been approved.
+
+### Implementation and reproducibility
+
+- Source hierarchy is per variable and region, not one global dataset. Use a common provider contract with coverage, version, native variables/units, requested and actual period, quality/coverage, CRS and sampling position, evidence class (observed/grid/estimated), geography version and fallback reason. Snowfall remains distinct from SWE, depth and total precipitation.
+- For annual temperature/precipitation use common 1991–2020 normals when possible, keep 1981–2010 comparisons as separate evidence. Daymet has 365 records per year even in leap years (includes Feb 29 and omits Dec 31); use native calendar when totaling. Daymet TG is daily midpoint of Tmin/Tmax; document convention differences.
+- Workers should perform provider-specific retrieval and caching outside the user request, with idempotent writes, retry/backoff and resume. Cache versioned raw source files and point extracts; keep a separate derived climatology keyed by geographic snapshot, source release, variable, extraction method and reference period.
+- Pilot scripts in early-testing/geography (and common/us_test_places.py): test_osm_centers, test_smod_centers, test_smod_clusters, test_population_centers, test_truckee_population, test_elevations, compare_prism_locations, compare_daymet_prism, test_noaa_nearby_stations, fetch_noaa_normals, test_ghcn_snow_coverage, compare_prism_noaa, compare_daymet_noaa, test_chelsa_monthly_metadata, test_chelsa_bioclim, compare_chelsa_noaa. Caches under early-testing/cache/{osm,ghsl,usgs,prism,daymet,noaa,chelsa}; no raw files in Git. NOAA normals inventory and station IDs, historical normal flags, station sampling metadata and actual comparison results retained in the provider caches.
+- Reference access: [PRISM normals](https://ftp.prism.oregonstate.edu/), [Daymet point API](https://daymet.ornl.gov/single-pixel/api/data), [NOAA annual/seasonal normals](https://www.ncei.noaa.gov/data/normals-annualseasonal/), [GHCN Daily](https://www.ncei.noaa.gov/pub/data/ghcn/daily/), [CHELSA historical rasters](https://os.zhdk.cloud.switch.ch/chelsav2/GLOBAL/climatologies/1981-2010/bio/). Results are from the locally run pilot, not independently reproduced here.
+- Presentation-ready decisions: coordinate separation and populated geography; PRISM primary CONUS temperature/precipitation; NOAA observed snow where suitable; explicit regional fallbacks, coverage and uncertainty. Next: same-period CHELSA comparison when access permits, Canadian reference checks, daily/seasonal climate tests, independent snow/phase validation, and implementation of provider/worker contracts.
