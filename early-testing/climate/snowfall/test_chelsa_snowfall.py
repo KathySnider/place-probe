@@ -166,68 +166,17 @@ print(f"Cache file: {cache_path}")
 # PART 2: Snowfall estimation
 # =========================================================
 
-def saturation_pressure(t, ice=False):
-    """Approximate saturation vapor pressure in hPa."""
 
-    if ice:
-        return 6.112 * math.exp(
-            22.46 * t / (272.62 + t)
-        )
-
-    return 6.112 * math.exp(
-        17.62 * t / (243.12 + t)
-    )
-
-
-def wet_bulb(t, rh, pressure):
-    """
-    Approximate liquid-water wet-bulb temperature in C.
-    RH is a fraction, pressure is hPa.
-    """
-
-    # CHELSA specifies humidity relative to ice below 0 C.
-    vapor = rh * saturation_pressure(t, ice=(t < 0))
-
-    gamma = 0.00066 * pressure
-
-    low = t - 50.0
-    high = t
-
-    # Solve the psychrometric equation by bisection.
-    for _ in range(40):
-        mid = (low + high) / 2.0
-
-        estimate = (
-            saturation_pressure(mid)
-            - gamma * (t - mid)
-        )
-
-        if estimate > vapor:
-            high = mid
-        else:
-            low = mid
-
-    return (low + high) / 2.0
-
-
-def snowfall_fraction(tw):
-    """Experimental transition between snow and rain."""
-
-    return max(0.0, min(1.0, (1.0 - tw) / 2.0))
-
-
-def snow_ratio(temp, wind):
-    """Our previous experimental fresh-snow density model."""
-
-    density = (
-        109.0 + 6.0 * temp
-        + 26.0 * math.sqrt(wind)
-    )
-
-    density = max(50.0, min(450.0, density))
-
-    return 1000.0 / density
-
+from snow_model import estimate_snowfall, snow_ratio
+'''
+from snow_model import (
+    saturation_pressure,
+    wet_bulb,
+    snowfall_fraction,
+    snow_ratio,
+    estimate_snowfall,
+)
+'''
 
 for year, stations in locations.items():
 
@@ -245,6 +194,9 @@ for year, stations in locations.items():
         valid = 0
         mixed_days = 0
         ratios = []
+        sensitivity = {
+            c: 0.0 for c in [26.0, 19.5, 13.0, 6.5, 0.0]
+        }
 
         for day in range(1, days + 1):
 
@@ -275,18 +227,26 @@ for year, stations in locations.items():
 
             valid += 1
 
-            tw = wet_bulb(temp, rh, pressure)
-            fraction = snowfall_fraction(tw)
-            ratio = snow_ratio(temp, wind)
+            result = estimate_snowfall(
+                pr, temp, rh, wind, pressure
+            )
 
-            swe = pr * fraction
-            rain = pr - swe
-            snow = swe * ratio
+            fraction = result["snow_fraction"]
+            ratio = result["slr"]
+            swe = result["swe_mm"]
+            rain = result["rain_mm"]
+            snow = result["snow_mm"]
 
             total_prcp += pr
             total_rain += rain
             total_swe += swe
             total_snow += snow
+
+            for coefficient in sensitivity:
+                sensitivity[coefficient] += swe * snow_ratio(
+                    temp, wind,
+                    wind_coefficient=coefficient
+                )
 
             if pr > 0 and 0 < fraction < 1:
                 mixed_days += 1
@@ -341,6 +301,26 @@ for year, stations in locations.items():
                     f"{obs * 25.4 / total_swe:.2f}:1"
                 )
 
+
+        print("\nWind coefficient sensitivity:")
+
+        for coefficient, total in sensitivity.items():
+
+            estimate = total / 25.4
+
+            if valid == days and obs > 0:
+                error = 100 * (estimate - obs) / obs
+
+                print(
+                    f"  {coefficient:5.1f}: "
+                    f"{estimate:7.2f} in ({error:+.1f}%)"
+                )
+            else:
+                print(
+                    f"  {coefficient:5.1f}: "
+                    f"{estimate:7.2f} in"
+                )
+                
         if ratios:
             print(f"Minimum SLR: {min(ratios):.2f}:1")
             print(f"Maximum SLR: {max(ratios):.2f}:1")
