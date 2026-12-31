@@ -1,8 +1,8 @@
 # Place Probe — Climate Data Design and Decision Log
 
 **Initial record:** 2026-12-26  
-**Updated:** 2026-12-30 (bulk NOAA snowfall normals, Washington coverage and climate-aware station selection)  
-**Status:** Coordinate-first design piloted in nine US towns; PRISM selected as the initial CONUS temperature/precipitation provider. Bulk NOAA snowfall acquisition and climate-aware station selection piloted; a reliable model fallback and broader regional validation remain open.  
+**Updated:** 2026-12-30 (US station-year snow modeling, regional SLR experiments, and Phase 1 design decisions)  
+**Status:** Coordinate-first design piloted in nine US towns; PRISM selected as the initial CONUS temperature/precipitation provider. Bulk NOAA snowfall acquisition and climate-aware station selection piloted. Three 2020 station-year experiments support a modular snowfall architecture; no universal snow-phase/SLR formula or production model fallback is validated. Broader regional and independent validation remain open.  
 **Companion:** [Phase 0 — Geographic Discovery and Population Geography](https://chatgpt.com/library?file_id=libfile_fde3_f-e8da63c6e3bc8191a9691f29136acbdc_403bcfb8a1a481918134c2ec81b3cbc9&account_id=personal)
 
 This is a living design record for the new Place Probe project, not a change to the existing Place Picker application. It records decisions, proposed implementation approaches, experimental evidence and open questions. Keep source-specific processing in the snow research workbook as well; the workbook holds test results and adapter-level rules, while this document explains the architecture and why decisions were made.
@@ -540,3 +540,114 @@ Experiments were run locally by the user on 2026-12-30; these records summarize 
 - Review `test_ghcn_snow_coverage.py` for the same snowfall folder (check path dependencies first). Keep general NOAA registry/acquisition helpers reusable across climate variables; keep geographic discovery, boundary association, population centers, elevation and coordinate-effect tests in geography.
 
 From climate/snowfall, change the early-testing import bootstrap from `Path(__file__).resolve().parents[1]` to `parents[2]`. Shared paths and provider-specific caches remain in their existing central directories; do not move rasters/JSON with the scripts. Re-run after moving to verify cached results are unchanged. This is a recommended organization; no local repository files were moved by this documentation update.
+
+## 16. US snowfall model fallback and Phase 1 design — 2026-12-30
+
+### Decision summary for January 4
+
+Use Phase 0 population geography to define the climate target, then select data and methods separately by variable and region. For CONUS temperature and total precipitation, PRISM remains the initial primary (section 14). For fresh snowfall, first seek a representative quality-audited NOAA observed normal (section 15), or a defensible derived station climatology. When no representative station exists, consider a validated regional model; a validated global model is a lower-priority alternative. If no suitable method exists, return unavailable, not zero. No production fallback model has yet passed validation.
+
+Separate modeled snowfall into precipitation amount, precipitation phase (fraction solid), and conversion from snow water equivalent (SWE) to fresh snowfall depth. These modules must be independently testable. ERA5 humidity, wind and surface pressure are provisional atmospheric inputs, not a final approved combination with PRISM. Historically derived, potentially regional/seasonal snow-to-liquid ratios (SLRs) are a research candidate. Do not choose an annual, monthly or existing variable SLR based solely on its fit to the three 2020 station-years below.
+
+### Experimental method and time contract
+
+Three station locations deliberately span different regimes: Fargo airport (cold continental, USW00014914, 46.9253, -96.8111), Boca (Sierra mountain valley, USC00040931, 39.3886, -120.0936), and Marquette inland/elevated station (lake-effect region, USW00094850, 46.5311, -87.5483). These are station coordinates for reference testing, not necessarily the population center or preferred town station. All three had 366/366 accepted 2020 GHCN-Daily PRCP, SNOW, TMIN and TMAX days in the comparison. Daily parser excludes missing sentinel, nonblank quality flags and P measurement flags; validate accumulated/multi-day flags and historical station observation-window metadata before production. TMIN/TMAX midpoint is an approximate daily reference, not an identical definition to hourly mean.
+
+- ERA5 via Open-Meteo historical API (explicit model ERA5, UTC, requested station elevation; preserve returned grid coordinates/elevation). Fetch hourly temperature, RH, surface pressure, 10 m wind, precipitation and provider-reported snowfall. Full 2020 padded cache contains 8,808 hourly records (2019-12-31 through 2020-12-31 inclusive). Provider snowfall in cm is converted to mm; it is model-derived, not observed fresh snow.
+- PRISM Data Explorer daily ppt and tmean, 800 m, AN91d, no grid interpolation, station coordinates, 2020-01-01 to 2020-12-31, SI units (mm, degrees C). Metadata declares a 24-hour day ending at 12 UTC on the displayed date. In research, explicitly retrieve before downloading a newly requested series; verify variable, coordinates, date range, resolution, interpolation, units, duplicate dates and expected coverage. Manual exports are a research access path, not a proven bulk production retrieval mechanism.
+- Align ERA5 daily atmospheric samples to the half-open 24-hour PRISM interval; hourly accumulated precipitation/snow is end-labeled, so sum the 24 hourly endpoints (start excluded, end included). For hourly phase use atmospheric sample at the beginning of each precipitation interval in this experiment. Confirm each adapter's time convention from metadata. RH raw percent is divided by 100 exactly once for the shared model; a prior displayed RH diagnostic had an extra factor of 100, not a model-input error.
+- Initial shared model: wet-bulb transition, snow fraction clamp((1 - Tw)/2, 0, 1), with Tw in °C; SWE = precipitation × solid fraction. Existing density model clamps (109 + 6 × air temperature in °C + 26 × sqrt(wind in m/s)) to 50–450 kg/m³, SLR = 1000 / density, fresh snowfall = SWE × SLR. Distinguish experimental coefficients from validated physics. Preserve all intermediate SWE, phase and SLR values in diagnostics.
+- Compare identical accepted days and report snowfall in inches (mm / 25.4), annual bias and daily MAE. All annual errors below are prediction minus observed; MAE averages absolute daily depth errors. When changing only one variable, retain others unchanged; explicitly label an inconsistent atmospheric combination as a sensitivity test rather than a production input set.
+
+### Importance of precipitation and observation time alignment
+
+Fargo January 2020: observed 8.50 in snow and 0.63 in precipitation; ERA5 precipitation 0.77 in, PRISM 0.62 in. With PRISM 12 UTC window, model snowfall: native provider 5.93 in (daily MAE 0.285 in), ERA5 RR + original model 7.71 (0.274), PRISM RR + model 7.18 (0.226), and station RR + model 8.74 (0.118). January 30 illustrates missed/misaligned precipitation: GHCN 2.0 mm, ERA5 0.0 mm, original model using station RR produces 15.93 mm snow vs observed approximately 36 mm on the reported date.
+
+The apparent major April failure was partly a time-contract issue. On April 2, PRISM-ending-12-UTC atmospheric daily mean was +6.53°C, ERA5 RR 12.3 mm, while GHCN reported 24.9 mm RR and 122 mm snow; station-RR model returned zero snow. Aligning to the Fargo local-standard calendar day gives -3.09°C, ERA5 RR 24.6 mm and station-RR modeled snow 168.09 mm. Over the common 365 dates (last day not available under the alternate cached window), station-RR modeled bias improved from -6.64 to -2.22 in and MAE from 0.047 to 0.035 in. This is strong diagnostic evidence for investigating observation windows, not proof that all GHCN stations use the Fargo window. Audit each station, element, source and historical period, especially cooperating observers whose reporting days may differ. Annual totals can conceal day shifts; verify both daily agreement and longer event windows.
+
+### Original-model 2020 station-year comparison (366 matched days each)
+
+All RR and snowfall totals are inches; each modeled snowfall cell gives annual total / daily MAE in inches. All original-formula estimates used ERA5 atmospheric inputs and the indicated RR source. The reference daily labels were retained under the initial PRISM 12 UTC alignment, so residual station-window mismatch is a limitation.
+
+| Station | Observed RR | ERA5 RR | PRISM RR | Observed snow | Native ERA5 snow | ERA5 RR + model | PRISM RR + model | Station RR + model |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fargo | 19.41 | 21.56 | 20.69 | 32.52 | 23.87 / 0.120 | 26.31 / 0.124 | 31.09 / 0.125 | 25.88 / 0.047 |
+| Boca | 13.90 | 13.32 | 13.26 | 92.24 | 21.39 / 0.208 | 30.26 / 0.201 | 27.15 / 0.187 | 27.03 / 0.183 |
+| Marquette | 45.80 | 34.41 | 40.24 | 185.00 | 62.92 / 0.426 | 67.69 / 0.441 | 80.56 / 0.426 | 94.00 / 0.298 |
+
+Station precipitation alone could not resolve Boca or Marquette underestimation. Boca March observed 53.50 in vs station-input model 15.01 in; measured RR 3.90 in vs estimated SWE 2.29 in. Marquette January observed 51.57 in vs station-input model 25.49 in, even with all 3.19 in measured precipitation modeled as snow; February observed 27.80 vs 10.97 in, all 1.35 in RR modeled as snow. This shows both phase and density (and possible gauge/observational biases) matter. A blanket fixed ratio of 7, 10, 15 or 20:1 was not consistent across sites. Fargo PRISM-input biases across these ratios were -18.5%, +16.4%, +74.6%, +132.7%; Boca -68.4%, -54.8%, -32.2%, -9.6%; Marquette -57.3%, -39.0%, -8.5%, +22.0%. Do not adopt a global fixed ratio.
+
+### Historical SLR training: 1991–2019, validation 2020
+
+Derive apparent station SLRs using GHCN-Daily PRCP, SNOW, TMAX at the same station over the 29 calendar years, excluding 2020. Reject missing, quality-flagged, P and A measurement flags and negative PRCP/SNOW. Select days with TMAX ≤ 0°C, PRCP ≥ 1 mm and SNOW > 0. Aggregate precipitation-weighted SLR = sum(fresh snow mm) / sum(precip mm); retain median daily ratio, event count, and distinct years separately. This is a deliberately conservative sample of cold snowfall days, not a physical measurement of snow density or representative of every wet/mixed-phase event; gauge undercatch, differing accumulation windows and measurement methods can affect ratios. Published regional SLR climatology is a useful comparison (Baxter, Graves and Moore, 2005, *A Climatology of Snow-to-Liquid Ratio for the Contiguous United States*), not a substitute for validating transfer.
+
+| Station | Eligible days | Years represented / 29 | Weighted SLR | Median daily SLR |
+| --- | ---: | ---: | ---: | ---: |
+| Fargo | 433 | 29 | 13.93 | 13.37 |
+| Boca | 70 | 24 | 13.58 | 13.91 |
+| Marquette | 1,160 | 29 | 16.30 | 18.67 |
+
+Keeping ERA5 atmospheric inputs and applying the station's historical annual ratio to modeled SWE gives:
+
+| Station | Observed snow (in) | ERA5 RR snow / MAE | PRISM RR snow / MAE | Station RR snow / MAE |
+| --- | ---: | ---: | ---: | ---: |
+| Fargo | 32.52 | 45.93 / 0.174 | 52.70 / 0.180 | 37.74 / 0.055 |
+| Boca | 92.24 | 61.81 / 0.195 | 56.59 / 0.128 | 56.59 / 0.125 |
+| Marquette | 185.00 | 162.25 / 0.588 | 183.94 / 0.542 | 212.41 / 0.335 |
+
+Historical ratios improve annual totals in high-snow regimes but not consistently daily MAE; Fargo overprediction demonstrates that a plausible historical ratio is not enough when estimated phase or precipitation differs. This is temporal holdout at the same stations, not spatial holdout.
+
+### Substitute PRISM temperature, hold other atmospheric inputs fixed
+
+Compare PRISM ppt in every row, then vary only daily temperature source and SLR method. Boca monthly mean temperature reference errors (absolute differences against monthly GHCN midpoint means; 12 months) were approximately 2.30°C ERA5 vs 0.17°C PRISM. ERA5 was warmer in every Boca month; PRISM's largest displayed monthly discrepancy was 0.30°C. March PRISM temperature 1.31°C vs observed midpoint 1.55°C and ERA5 2.19°C; estimated SWE rises from 2.38 to 3.65 in with the PRISM temperature substitution. Historical SLR estimate improves from 32.38 to 49.51 in against observed 53.50. November and December overestimation remains. Substitution holds ERA5 RH, wind and pressure fixed and therefore does not preserve vapor pressure as temperature varies; evaluate physically consistent humidity before deployment.
+
+The annual/seasonal SLR experiment below uses PRISM ppt throughout, 366 common days per station. Each prediction cell is **annual snowfall in inches / signed bias percent / daily MAE in inches**.
+
+| Method | Fargo (observed 32.52 in) | Boca (observed 92.24 in) | Marquette (observed 185.00 in) |
+| --- | ---: | ---: | ---: |
+| ERA5 TG + original variable SLR | 31.09 / -4.4% / 0.125 | 27.15 / -70.6% / 0.187 | 80.56 / -56.5% / 0.426 |
+| PRISM TG + original variable SLR | 32.93 / +1.2% / 0.129 | 51.25 / -44.4% / 0.155 | 91.84 / -50.4% / 0.441 |
+| ERA5 TG + historical annual SLR | 52.70 / +62.1% / 0.180 | 56.59 / -38.6% / 0.128 | 183.94 / -0.6% / 0.542 |
+| PRISM TG + historical annual SLR | 53.97 / +66.0% / 0.183 | 103.81 / +12.5% / 0.126 | 208.52 / +12.7% / 0.591 |
+| PRISM TG + historical monthly SLR | 46.59 / +43.3% / 0.162 | 105.03 / +13.9% / 0.123 | 205.95 / +11.3% / 0.569 |
+
+The monthly rule changes only SLR from the preceding PRISM-TG annual-ratio row. Require ≥10 eligible days from ≥5 distinct training years per month, otherwise fall back to station annual ratio. These thresholds were chosen before running this comparison and are exploratory, not a calibrated production minimum.
+
+| Month | Fargo events / years / monthly weighted SLR | Boca events / years / monthly weighted SLR | Marquette events / years / monthly weighted SLR |
+| --- | --- | --- | --- |
+| Jan | 100 / 28 / 14.94 | 16 / 10 / 16.84 | 315 / 29 / 18.67 |
+| Feb | 94 / 27 / 14.61 | 22 / 12 / 13.65 | 239 / 29 / 16.90 |
+| Mar | 58 / 24 / 14.03 | 3 / 3 / 13.14 (fallback) | 149 / 28 / 15.11 |
+| Apr | 10 / 8 / 7.19 | 1 / 1 / 8.93 (fallback) | 64 / 21 / 10.87 |
+| Oct | 0 / 0 / — (fallback) | 0 / 0 / — (fallback) | 5 / 4 / 10.67 (fallback) |
+| Nov | 54 / 21 / 12.87 | 7 / 4 / 14.19 (fallback) | 124 / 29 / 15.00 |
+| Dec | 117 / 28 / 14.34 | 21 / 12 / 12.18 | 264 / 29 / 17.86 |
+
+May–September had zero qualifying training days at all three stations under this screen. Zero eligible training events is not zero snowfall. Fargo October 2020 observed 7.95 in despite zero qualifying October events in training; this underscores shoulder-season sampling bias. Fargo April estimated 17.03 in using the annual ratio, 8.80 in using the monthly ratio, vs observed 5.63 in. Monthly ratios reduced daily MAE relative to PRISM TG + annual historical ratio at all three (Fargo 0.183 → 0.162; Boca 0.126 → 0.123; Marquette 0.591 → 0.569) but did not consistently improve annual bias, and the original variable model had lower daily MAE at Fargo and Marquette. No universal winner. Do not select a formula by minimizing these three validation-year errors. Report seasonal/event errors as well as annual totals.
+
+### Phase 1 architecture and production acceptance
+
+1. **Geographic input:** consume Phase 0 representative population location/elevation and identity/snapshot. Keep statistical climate calculations separate from municipal size and metro/cluster definitions.
+2. **Standard climate profile:** per-region provider contract with PRISM as initial CONUS temperature and total precipitation primary; regional/global alternatives as previously documented. Store monthly and annual statistics, normals periods, actual coverage, native variable/units, observation window, spatial resolution, sampling method and source/adapter versions. Keep long-term change/trend metrics logically separate from normals; their design is a separate topic.
+3. **Observed snowfall route:** local bulk NOAA registry (US) and equivalent regional station products. Screen geographic, topographic and full snow-season climatic suitability and quality/coverage independently. Prefer a suitable published normal (standard if comparable; provisional explicitly labeled); consider a defensible independently derived station climatology only with adequate coverage. Store tested alternatives and rejection reasons. An unsuitable station is not a fallback just because it exists.
+4. **Modeled snowfall route:** modular RR source, phase estimator, SLR estimator, and daily/monthly/annual aggregation. Use grid temperature/precipitation and compatible atmospheric inputs; test models against independent stations and years, and quantify error by terrain, lake effect, continental/transition regime, elevation, etc. Prefer validated regional methods; consider global models only where regionally validated or clearly qualified. Model availability does not establish reliability. A daily series in a single year does not establish a 30-year normal.
+5. **Confidence and downstream use:** persist observation quality, spatial representativeness, time coverage, validation cohort and error estimates, source class (measured/derived/modeled), method version, fallback reason, and uncertainty independently. Apply confidence/coverage thresholds before exposing numbers to filtering and scoring; allow unknown and indicate why. Never equate unknown to zero or treat model and observation as equally certain.
+6. **Worker implementation:** shared provider registries and versioned datasets; prepare raw/derived caches once where practical, process in bounded restartable batches, validate and publish atomically, retain last good output if refresh fails. Recompute when geography, source release, reference period, adapter or model changes. Avoid preserving redundant per-place copies of station data.
+
+### Remaining validation (prioritized) — not presentation prerequisites
+
+- Confirm station-specific observation windows and accumulated-precipitation flags, align sources appropriately by variable, audit event totals over time windows where day boundaries are uncertain. Compare independent daily/hourly PRISM or regional inputs and precipitation-time temperature rather than only daily means.
+- Reevaluate the phase function and the humidity convention; compare precipitation-hour atmospheric states and physically consistent temperature/humidity input combinations. Evaluate measured or corrected liquid-equivalent precipitation where possible. Gauge undercatch, drift, boards, exposure and other observational errors remain possible explanations, not corrections to apply without evidence.
+- Improve historical SLR event selection to include predominantly solid precipitation during marginal/shoulder-season conditions without assigning all mixed rain to snow. Test conditional SLRs and seasonal/regional smoothing/fallback thresholds on training data; use reserved validation regions and independent years. Evaluate data sufficiency and avoid site-specific tuning against the holdout. Compare with regional SLR climatologies.
+- Spatial transfer: hide entire stations (and ideally clusters/regions to reduce dependence), derive regional ratios/parameters exclusively from other locations, predict the withheld site's snow. This is essential for fallback cases such as Roslyn where a local observed normal is absent. The section 15 station-normal holdout does not validate transfer of SLRs or physical model parameters.
+- Multi-year and independent climate regimes: paired daily/event, seasonal, annual and multi-year normal comparisons; report coverage, signed errors, MAE/RMSE, bias distribution, extreme errors and abstention rates on common targets. Quantify performance by reference observation quality and potential dependence on the training observations in gridded products. Establish acceptable error and confidence criteria before using model outputs in rankings. Validate outside CONUS before extending regional choices.
+- No global density formula, blanket bias correction, or threshold calibrated on the three 2020 stations is approved. Preserve robust NOAA/PRISM workflows and move to implementation planning without forcing a numeric snow estimate everywhere.
+
+### Reproducibility and current script organization
+
+User executed the experiments locally on 2026-12-30; this record summarizes the reported console data and uploaded training source, not an independent rerun. The design evidence supports January 4 presentation, not a claim of a completed national snowfall model. The earlier proposed folder in section 15 is superseded for US snow experiments: `early-testing/climate/us/snowfall/` (import bootstrap `parents[3]` to reach early-testing); planned region-first climate folders also include US temps/precip, Scandinavia and global/other later. Current shared snow model remains in `early-testing/climate/snowfall/snow_model.py`; import from US experiments using `from climate.snowfall.snow_model import estimate_snowfall`. Preserve central caches and common paths. Do not move Nordic scripts just for the presentation.
+
+- `test_era5_snow_inputs.py`, `compare_era5_snowfall.py`, `compare_prism_era5_snowfall.py`, `compare_snowfall_station_year.py`: hourly model acquisition/checks, PRISM and GHCN comparison, station-year and sensitivity diagnostics; provider caches under era5, prism and noaa. ERA5 station-year cache: `{STATION}_{YEAR}_hourly_snow_inputs_12utc.json`; PRISM daily manual exports include variable, 800m, year, coordinates in filename. Persist date alignment, units and actual dataset metadata; promote diagnostic outputs to reproducible versioned results for implementation.
+- `test_historical_slr.py`: train from NOAA .dly files, output `cache/noaa/us_test_historical_slr_1991-2019.json`; stores per-station years, events, weighted/median SLR, plus per-month event counts, distinct years and weighted/median SLR in monthly dictionary. Keep training period and eligibility settings in payload; use unrounded values for estimation. Monthly experiment requires matched available PRISM tmean files; unchanged sensitivity controls otherwise.
+- Source access: [PRISM Data Explorer](https://prism.oregonstate.edu/explorer/), [GHCN-Daily](https://www.ncei.noaa.gov/pub/data/ghcn/daily/), [Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api). See earlier sections for bulk NOAA and PRISM normals, Nordic/CHELSA and reference checks.
+
