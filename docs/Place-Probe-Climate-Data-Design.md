@@ -1,8 +1,8 @@
 # Place Probe — Climate Data Design and Decision Log
 
 **Initial record:** 2026-12-26  
-**Updated:** 2026-12-30 (US station-year snow modeling, regional SLR experiments, and Phase 1 design decisions)  
-**Status:** Coordinate-first design piloted in nine US towns; PRISM selected as the initial CONUS temperature/precipitation provider. Bulk NOAA snowfall acquisition and climate-aware station selection piloted. Three 2020 station-year experiments support a modular snowfall architecture; no universal snow-phase/SLR formula or production model fallback is validated. Broader regional and independent validation remain open.  
+**Updated:** 2026-12-30 (Phase 1 climate change, Vancouver trend pilot, extremes and reusable source-data architecture)  
+**Status:** Coordinate-first design piloted in nine US towns; PRISM selected as the initial CONUS temperature/precipitation provider. Bulk NOAA snowfall acquisition and climate-aware station selection piloted. Three 2020 station-year experiments support a modular snowfall architecture; no universal snow-phase/SLR formula or production model fallback is validated. Broader regional and independent validation remain open. Historical climate change is explicitly included in Phase 1; Vancouver ERA5/PRISM trends piloted. Future projections and daily-extreme validation remain open.  
 **Companion:** [Phase 0 — Geographic Discovery and Population Geography](https://chatgpt.com/library?file_id=libfile_fde3_f-e8da63c6e3bc8191a9691f29136acbdc_403bcfb8a1a481918134c2ec81b3cbc9&account_id=personal)
 
 This is a living design record for the new Place Probe project, not a change to the existing Place Picker application. It records decisions, proposed implementation approaches, experimental evidence and open questions. Keep source-specific processing in the snow research workbook as well; the workbook holds test results and adapter-level rules, while this document explains the architecture and why decisions were made.
@@ -628,7 +628,7 @@ May–September had zero qualifying training days at all three stations under th
 ### Phase 1 architecture and production acceptance
 
 1. **Geographic input:** consume Phase 0 representative population location/elevation and identity/snapshot. Keep statistical climate calculations separate from municipal size and metro/cluster definitions.
-2. **Standard climate profile:** per-region provider contract with PRISM as initial CONUS temperature and total precipitation primary; regional/global alternatives as previously documented. Store monthly and annual statistics, normals periods, actual coverage, native variable/units, observation window, spatial resolution, sampling method and source/adapter versions. Keep long-term change/trend metrics logically separate from normals; their design is a separate topic.
+2. **Standard climate profile:** per-region provider contract with PRISM as initial CONUS temperature and total precipitation primary; regional/global alternatives as previously documented. Store monthly and annual statistics, normals periods, actual coverage, native variable/units, observation window, spatial resolution, sampling method and source/adapter versions. Keep observed change/trend metrics logically separate from normals within Phase 1 (section 17); future projections are a distinct, later capability.
 3. **Observed snowfall route:** local bulk NOAA registry (US) and equivalent regional station products. Screen geographic, topographic and full snow-season climatic suitability and quality/coverage independently. Prefer a suitable published normal (standard if comparable; provisional explicitly labeled); consider a defensible independently derived station climatology only with adequate coverage. Store tested alternatives and rejection reasons. An unsuitable station is not a fallback just because it exists.
 4. **Modeled snowfall route:** modular RR source, phase estimator, SLR estimator, and daily/monthly/annual aggregation. Use grid temperature/precipitation and compatible atmospheric inputs; test models against independent stations and years, and quantify error by terrain, lake effect, continental/transition regime, elevation, etc. Prefer validated regional methods; consider global models only where regionally validated or clearly qualified. Model availability does not establish reliability. A daily series in a single year does not establish a 30-year normal.
 5. **Confidence and downstream use:** persist observation quality, spatial representativeness, time coverage, validation cohort and error estimates, source class (measured/derived/modeled), method version, fallback reason, and uncertainty independently. Apply confidence/coverage thresholds before exposing numbers to filtering and scoring; allow unknown and indicate why. Never equate unknown to zero or treat model and observation as equally certain.
@@ -650,4 +650,121 @@ User executed the experiments locally on 2026-12-30; this record summarizes the 
 - `test_era5_snow_inputs.py`, `compare_era5_snowfall.py`, `compare_prism_era5_snowfall.py`, `compare_snowfall_station_year.py`: hourly model acquisition/checks, PRISM and GHCN comparison, station-year and sensitivity diagnostics; provider caches under era5, prism and noaa. ERA5 station-year cache: `{STATION}_{YEAR}_hourly_snow_inputs_12utc.json`; PRISM daily manual exports include variable, 800m, year, coordinates in filename. Persist date alignment, units and actual dataset metadata; promote diagnostic outputs to reproducible versioned results for implementation.
 - `test_historical_slr.py`: train from NOAA .dly files, output `cache/noaa/us_test_historical_slr_1991-2019.json`; stores per-station years, events, weighted/median SLR, plus per-month event counts, distinct years and weighted/median SLR in monthly dictionary. Keep training period and eligibility settings in payload; use unrounded values for estimation. Monthly experiment requires matched available PRISM tmean files; unchanged sensitivity controls otherwise.
 - Source access: [PRISM Data Explorer](https://prism.oregonstate.edu/explorer/), [GHCN-Daily](https://www.ncei.noaa.gov/pub/data/ghcn/daily/), [Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api). See earlier sections for bulk NOAA and PRISM normals, Nordic/CHELSA and reference checks.
+
+
+## 17. Observed climate change and climate variability — Phase 1, 2026-12-30
+
+### Scope decision
+
+Observed climate change belongs in Phase 1 because a place's changing climate is part of its climate profile. Keep three distinct evidence classes: historical climate normals (defined reference period), observed/reanalysis-derived historical change (defined trend interval, source/model and uncertainty), and future scenario-based projections (later work; do not extrapolate a fitted trend as a forecast). Users need seasonal differences, weather patterns and extremes as well as annual averages. The same normalized metrics should support place details and optional filters/scoring, without a user-facing filter triggering additional provider calls. Add metrics to details first where useful; expose search controls based on user need and validated data coverage.
+
+### Picker audit and existing raw input
+
+Picker's [pipeline/era5.py](https://github.com/KathySnider/place-picker/blob/main/pipeline/era5.py) was inspected directly (main, blob bf85445a4c5d7cbdbbf2cfcbcf67ec18bdac29c5). The old source uses Copernicus ERA5 monthly averaged reanalysis 2m temperature and snowfall, northern North America bounding rectangle, 1980–2024 (540 months), 1980–1994 early period and 2015–2024 recent period. Summer is JJA mean of monthly daily-mean air temperatures, not July daily maximum. OLS uses np.polyfit(year, temperature_F, 1) × 10 to report °F/decade. Snowfall is water equivalent, not fresh snow depth. Picker's seasonal mean weights months equally. Its winter same-calendar-year mask combines January/February and December of the same year, despite a comment implying a true DJF season; first winter is only Jan/Feb. It permits a trend with as few as five valid annual values. Cache keyed only to GEOID means changed geographic coordinates or source/method may not trigger recalculation. No assertion that the regression conversion itself is defective.
+
+User confirmed the Picker raw files: data/raw/era5_monthly.nc (33,541,599 bytes), era5_t2m.nc (24,532,727), era5_sf.nc (9,003,442); derived data/processed/era5_cache.parquet (81,727 bytes) and era5_cache_meta.json (218 bytes, updated 2026-06-27, same reference periods). Vancouver GEOID 5374060 was absent from the partial approximately 15,000-place derived cache; compute from original grid rather than assume no data. Reuse raw assets as research inputs, not Picker's geographic cache as Probe's authoritative dataset.
+
+For Probe use actual month lengths (calendar aware), true DJF with December of preceding year, only complete seasons for this pilot, and audited valid-year/time coverage. Winter 1980 is excluded because December 1979 is unavailable, leaving 44 winter seasons 1981–2024 (14 winters in early comparison); 45 years for JJA and annual. In production define acceptable coverage and explicit missing values. Store canonical °C and mm, convert absolute temperatures to °F with offset but temperature differences/slopes by ×1.8 only. Distinguish a least-squares slope from change between period averages. Preserve yearly/seasonal trajectories, unrounded statistics, period metadata and uncertainty (not yet estimated in pilot); evaluate serial dependence and trend robustness to time interval, station/grid changes and natural variability before publishing confidence or fitness for scoring.
+
+### Vancouver population-point pilot, 1980–2024
+
+Use 45.633668, -122.574694 (Phase 0 boundary population center), not a municipal centroid or hypothetical resident address. Existing ERA5 t2m file shape (540,105,261), nearest grid center 45.75,-122.5, approximately 14 km from requested point; source units Kelvin. First month Jan 1980, last Dec 2024. PRISM Data Explorer 800 m AN91m, no interpolation, requested coordinates rounded to 45.6337,-122.5747, grid elevation 75 m, monthly series, Celsius and mm; source day metadata 12 UTC. Two user-provided files:
+- PRISM_tmean_Unlikely_to_change_800m_198001_202412_45.6337_-122.5747.csv
+- PRISM_ppt_tmin_tmean_tmax_tdmean_Unlikely_to_change_800m_198001_202412_45.6337_-122.5747.csv (five variables in one request: ppt, tmin, tmean, tmax, tdmean).
+Both contained all 540 unique monthly timestamps; five-variable file checked finite values and nonnegative precipitation. Retrieve Time Series before downloading changed selections. Manual export is experimental access only; bulk production historical access remains to validate. User ran ERA5 locally; PRISM computations performed from uploaded CSVs. Compare same reference periods, weighted monthly temperature means and annual regression; neither source is treated as independent ground truth.
+
+| Metric | ERA5 1980–94 (°F) | ERA5 2015–24 (°F) | ERA5 trend (°F/dec) | PRISM 1980–94 (°F) | PRISM 2015–24 (°F) | PRISM trend (°F/dec) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Annual mean | 51.25 | 53.06 | +0.474 | 52.48 | 53.53 | +0.232 |
+| JJA mean | 63.54 | 66.66 | +0.821 | 64.35 | 66.96 | +0.681 |
+| JJA mean, Picker equal-month method | 63.50 | 66.61 | +0.819 | 64.31 | 66.92 | +0.679 |
+| July mean | 64.64 | 68.26 | +1.003 | 65.54 | 68.40 | +0.782 |
+| True DJF mean | 38.85 | 40.69 | +0.380 | 40.48 | 41.29 | +0.042 |
+
+Both sources indicate substantially stronger summer than winter warming at the comparison point. Equal-month vs days-weighted JJA is a small difference here. The user corrected an initial recollection of >7°F/decade to >0.7°F/decade; the experiment is consistent with the latter magnitude for summer temperatures. ERA5 and PRISM interannual changes agree qualitatively but trend differences are important, especially DJF. Resolution, elevation, effective sampling location, sources and observational/model biases may differ. This is one city and one interval without a statistical uncertainty analysis, not a national warming-rate ranking or formal attribution. Investigate a comparable coast-to-inland transect (Long Beach WA, Astoria OR, Longview WA, Vancouver WA, Hood River OR, The Dalles OR) as optional future research; distance from ocean alone cannot explain trends.
+
+### Multiple variables per request: what seasonal averages reveal
+
+PRISM results below use the same point, period, calendar weighting and OLS. Values are °F except precipitation (inches) and trend units per decade. Precipitation is total liquid-equivalent supply including snow, not rain-only, and is summed over months, not averaged. DJF uses true cross-year seasons.
+
+| Season / metric | 1980–94 mean | 2015–24 mean | Change | Trend / decade |
+| --- | ---: | ---: | ---: | ---: |
+| Annual tmin | 42.71 | 43.84 | +1.13 | +0.264 |
+| Annual tmean | 52.48 | 53.53 | +1.05 | +0.232 |
+| Annual tmax | 62.25 | 63.21 | +0.96 | +0.202 |
+| Annual dewpoint | 43.55 | 44.01 | +0.46 | +0.070 |
+| Annual ppt | 42.73 | 44.17 | +1.44 | -0.249 |
+| JJA tmin | 52.52 | 54.28 | +1.76 | +0.486 |
+| JJA tmean | 64.35 | 66.96 | +2.62 | +0.681 |
+| JJA tmax | 76.18 | 79.64 | +3.46 | +0.870 |
+| JJA dewpoint | 52.18 | 52.36 | +0.18 | +0.045 |
+| JJA ppt | 3.95 | 2.61 | -1.33 | -0.406 |
+| July tmin | 53.58 | 55.36 | +1.79 | +0.477 |
+| July tmean | 65.54 | 68.40 | +2.86 | +0.782 |
+| July tmax | 77.49 | 81.36 | +3.86 | +1.083 |
+| July dewpoint | 52.89 | 53.26 | +0.37 | +0.084 |
+| July ppt | 0.91 | 0.26 | -0.65 | -0.195 |
+| DJF tmin | 33.47 | 34.99 | +1.52 | +0.231 |
+| DJF tmean | 40.48 | 41.29 | +0.81 | +0.042 |
+| DJF tmax | 47.46 | 47.58 | +0.12 | -0.137 |
+| DJF dewpoint | 34.28 | 35.91 | +1.63 | +0.297 |
+| DJF ppt | 16.44 | 18.63 | +2.19 | -0.003 |
+| Jan tmin | 33.09 | 35.19 | +2.09 | +0.487 |
+
+These are derived from monthly data. Monthly maximum/minimum temperature variables are means of daily maxima/minima, not absolute monthly extremes; monthly dewpoint is a moisture indicator, not relative humidity or personal heat-stress exposure. JJA daily highs warmed faster than daily lows with little mean summer dewpoint change, consistent with user's experience of warmer, not necessarily more humid, summers. January nighttime mean near freezing increased about 2°F, potentially relevant to precipitation phase, snow retention and fewer freezing nights; monthly data cannot prove a snowfall trend. Historical recollections are hypotheses, not instrument observations. Reuse ERA5 sf for SWE trend comparison after validating time/accumulation metadata and independently check NOAA fresh snow observations if coverage permits. Do not report a fresh snowfall trend from SWE alone.
+
+| Month / season | Baseline ppt (in) | Recent ppt (in) | Change |
+| --- | ---: | ---: | ---: |
+| May | 2.60 | 2.27 | -12.5% |
+| Jun | 2.29 | 1.87 | -18.2% |
+| Jul | 0.91 | 0.26 | -71.8% |
+| Aug | 0.75 | 0.48 | -35.4% |
+| Sep | 1.68 | 2.09 | +24.7% |
+| Oct | 3.10 | 4.12 | +32.6% |
+| Jun–Sep | 5.63 | 4.71 | -16.3% |
+
+Summer drying (JJA ppt -34% by period comparison) can coexist with greater rain in autumn and relatively stable annual total. Annual period change (+1.44 in) differs in sign from the OLS annual precipitation slope (-0.249 in/dec); do not present one as a substitute for the other or imply statistical significance. Monthly totals cannot reveal the length of rain-free sequences or within-month event timing. User described long summer dry spells in Vancouver and heavy episodic rainfall/flooding in Phoenix; those experiences motivate daily pattern and extreme metrics, not a conclusion about actual flood hazard.
+
+### Phase 1 metric catalog and details/search contract
+
+Use a common metric definition registry; name, variable, units, evidence class, grain, aggregation, period/season definition, threshold definition, valid coverage policy, algorithm/version and interpretation. Store metric values linked to representative geographic snapshot, source/spatial sample, input versions, period, quality flags/uncertainty and evidence source. Retain baseline/recent values and period bounds, valid-year counts, trend slope and interval, trend uncertainty and method, annual/seasonal series (or derivation reference); do not encode fixed years in field/column names. Support details and filtering/scoring via the same normalized calculated records. Do not make a provider call on opening a place page. Distinguish climate normals from period averages, observations from estimates, weather hazard proxies from hazard assessment, and historical slope from future projection. Render unavailable data as unknown with a reason.
+
+| Metric family | Initial or proposed metrics | Input and status |
+| --- | --- | --- |
+| Historical climate | Annual/monthly temperature min/mean/max, ppt, observed/model snow (with provenance) | Phase 1 core; regional source selection and validation in sections 14–16 |
+| Observed change | Annual, JJA, DJF and monthly mean/min/max temperature and dewpoint trends; seasonal/annual ppt trends; comparable earlier/recent means | Phase 1 core; monthly Vancouver proof of concept, wider comparative validation pending |
+| Heat/cold extremes | Counts of days ≥90°F (and optional other user-relevant thresholds), warm nighttime counts, freezing days/nights, annual extreme temperatures, trends | Daily Tmin/Tmax required; specify exact threshold and calendar, validation pending |
+| Precipitation frequency | Wet/dry days, typical seasonal dry spells, longest consecutive dry spell per year, 30/60/90-day dry spell frequency and trends | Daily ppt required; use documented threshold/trace policy; consider standard CDD definition, handle spells spanning year boundaries and missing days; not calculated yet |
+| Intensity | Heavy precipitation day counts, max 1-day and rolling 5-day totals (Rx1day/Rx5day), trends | Daily ppt required; standard index definitions, coverage and window handling to validate |
+| Snow change | Separate fresh snowfall depth, model snowfall SWE, ground depth/snow-cover duration; trends in reliable evidence | ERA5 SWE and NOAA historical validation planned; no universal fresh snow fallback yet |
+| Future climate | Scenario-specific projected changes with uncertainty and model ensemble | Later capability; do not serve historical linear extrapolation as projection |
+
+Expose temperature, moisture, precipitation pattern and snow trend details with source, reference periods, quality and plain-language distinctions. Let users choose which supported criteria affect results; do not make all metrics mandatory ranking penalties. A dry-spell metric may help users evaluate gardens or water needs; rainfall extremes alone are not flood risk (terrain, drainage, soil, land cover and exposure also matter). Climate extremes should be supported by appropriate validated daily records, not inferred from monthly means.
+
+### Acquisition, processing, storage and update contract
+
+**Decision:** maximize relevant variables per authorized provider request and favor dataset-level/bulk ingestion and batched reusable extraction. Avoid repeated calls for each place or UI metric. Keep useful historical inputs so new analyses need not refetch existing data. Do not retain every unrelated global cell or variable indiscriminately; respect storage, license, service limits and actual data needs. Relevant variables for the climate stage include temperature min/mean/max, ppt, dewpoint/humidity (or vapor pressure), pressure, wind, and available snowfall/SWE/depth; evaluate others as useful. Obtain native daily records when daily extremes are required and monthly records for lower-storage long climatologies where sufficient; avoid using daily data when a trustworthy monthly aggregate suffices, but preserve daily inputs for the metrics that need them. Store or extract shared cells for multiple places; separate request bundles per region/provider/variable/time where needed. Do not materialize redundant per-place copies of the same source dataset.
+
+1. **Provider acquisition:** versioned inventory/release, native variable, grid/point ID and resolution, native dates/time bounds, selected cells, units, missing/quality flags; retain validated historical extracts and optional original regional bulk archives according to retention cost and recoverability. Batch multiple useful variables/times/locations when offered; retry only missing/invalid subsets. Record request state and response provenance; fetch asynchronously in workers.
+2. **Reusable source cache:** coverage keyed by provider/dataset/release, spatial sample (grid cell + grid version, or source station/location version, or exact position/elevation/interpolation where needed), variable, time grain/window and interval. If different towns sample identical cell and method, share series. Track missing/invalid portions at appropriate granularity; distinguish requested/available/validated. Preserve historic geography association separately, never use GEOID alone as sole cache key. For point products with coordinate-specific adjustment, do not incorrectly merge different queries by nominal cell.
+3. **Restartable analysis:** independently versioned metric definitions and derived outputs. Dependencies identify needed raw source series and coverage; compute from cache if already present. Store fit/trend period, baseline/recent bounds, algorithm and input versions, validation/uncertainty. Use idempotent jobs, staged validation and atomic publishing; preserve last valid release on failures. Recompute only affected dependent metrics for a formula, normal period or geography/method change. No table wipes as an update mechanism.
+4. **Retention:** long-term historical climate samples, provenance and versioned geography history; derived metrics are recomputable and versioned (retain valuable comparison snapshots as appropriate); delete temporary extracts after successful validation when reproducible; selectively retain bulky originals if expensive or impossible to reacquire, otherwise validated core regional/point extracts and archival metadata suffice. Decide detailed partition/format/retention policy based on data volume and reproducibility, not an assumption of unlimited storage. Maintain selective deletion when unused variables have been established and recreation is practical.
+5. **User access:** details page and search read the same published derived metrics; when adding a user criterion, check existing metrics then derive from cached inputs; retrieve only missing input coverage, not the whole history. UI separates historical normal, departures/trends, daily patterns/extremes and future projections; show provider, period, missing data, uncertainty and whether observed/reanalysis/modeled.
+
+| Change | Required operation |
+| --- | --- |
+| New dry-spell/extreme metric | Recompute from validated cached daily data (fetch only absent daily coverage) |
+| Change SLR model or period | Reprocess cached required atmospheric/precipitation or station series; version derived records |
+| Correct representative coordinates | Resolve new target and reuse cached matching cells/series if present; fetch new spatial coverage only as necessary |
+| Add provider variable | Acquire missing variable/time/space coverage and calculate new dependent metrics |
+| Updated dataset release | Acquire changed/missing portions as identifiable, stage and validate new release; preserve provenance and old published data until superseded |
+| New filter/details field | Consume existing derived metrics or compute required missing metric; no interactive per-town provider calls |
+
+### Next steps and open evidence
+
+- Verify ERA5 sf native units/accumulation/time coordinates from existing raw file and compare matched Vancouver SWE trend against historical NOAA snow observations if suitable; no result yet.
+- Run PRISM vs ERA5 matched-period temperature changes at multiple representative regions and station reference series with sufficient continuity. Quantify trend sensitivity to coordinates, dataset version, analysis period, day weighting, uncertainty and coverage, avoiding false precision or unsupported rankings. Consider PRISM at ERA5 center as a spatial sensitivity test, not an interchangeable domain.
+- Pilot daily PRISM/NOAA temperature and precipitation on Vancouver (dry spell, heat frequency, precipitation intensity) with standardized definitions and threshold/trace/missing handling. Daily metrics have not been computed from the monthly CSVs.
+- As a snowfall provenance reminder, BestPlaces reports Roslyn 84.2 in/year, but its station/method/reference period were not disclosed in the public documentation reviewed. NOAA Cle Elum and Easton records are incomplete, nearest published Leavenworth normal 80.2 in P/14 is not suitably representative. Treat 84.2 only as an external comparison target, not a validated observation or an estimate to force-fit. No production Roslyn snowfall normal established. [BestPlaces climate comparison](https://www.bestplaces.net/climate/?c1=55360055&c2=55359635).
+- Repository organization preference: design documents belong in docs/; research spreadsheets remain with early-testing research materials rather than design documentation. No local repository moves performed in this update. Continue using the shared cache and common regional provider implementations.
 
