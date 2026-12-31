@@ -179,7 +179,20 @@ January tests (inches water equivalent; each Frost/seNorge series 31 days):
 | Tromsø 2020 | 6.20 | 8.13 | N/A | approx +31.1% | N/A |
 | Bergen 2020 | 18.36 | 19.29 | N/A | approx +5.1% | N/A |
 
-CHELSA pr 2020 had 0/31 valid days (404 for every file). Bucket ListObjectsV2 returned only 1979–2019 year directories; 1981–2010 directories exist but complete per-day coverage not established. 1991–2020 baseline not available from that bucket through 2020. Dataset-wide published dates do not guarantee variable availability. Monthly product is separate and should not be silently substituted for daily; verify aggregation and version. Keep 2020 in two-source validation; replace 2020 with 2010 for three-source annual tests (running, no results yet). seNorge rr is closer for the two complete January comparisons, but production source selection remains provisional. Frost/seNorge share daily 06 UTC ending date; CHELSA pr accumulation window still unverified. Compare monthly/annual totals as initial screening, not exact daily-event agreement.
+CHELSA pr 2020 had 0/31 valid days (404 for every file). Bucket ListObjectsV2 returned only 1979–2019 year directories; 1981–2010 directories exist but complete per-day coverage not established. 1991–2020 baseline not available from that bucket through 2020. Dataset-wide published dates do not guarantee variable availability. Monthly product is separate and should not be silently substituted for daily; verify aggregation and version. Keep 2020 in two-source validation; replace 2020 with 2010 for three-source annual tests (completed; see results below). seNorge rr is closer for the January and annual comparisons, but production source selection remains provisional. Frost/seNorge share daily 06 UTC ending date; CHELSA pr accumulation window still unverified. Compare monthly/annual totals as initial screening, not exact daily-event agreement.
+
+### Completed three-source annual comparison (2026-12-26)
+
+All four station-years have 365/365 common date labels (liquid-equivalent inches).
+
+| Station/year | Frost | seNorge rr | CHELSA pr | seNorge bias | CHELSA bias |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tromsø 1991 | 41.35 | 49.37 | 70.12 | +19.4% | +69.6% |
+| Tromsø 2005 | 50.85 | 57.20 | 74.52 | +12.5% | +46.6% |
+| Tromsø 2010 | 44.48 | 50.53 | 70.72 | +13.6% | +59.0% |
+| Bergen 2010 | 63.94 | 77.13 | 78.17 | +20.6% | +22.3% |
+
+Mean absolute annual percentage differences relative to Frost: 16.5% seNorge, 49.4% CHELSA (four equally weighted station-years, not an independent national benchmark). seNorge is closer in all four comparisons. Tromsø 2010 quality-0 subset: 22 matched days; Frost 2.56 in, seNorge 3.14 in (+22.4%), CHELSA 3.59 in (+39.9%). Other station-years are all quality 2; Tromsø 2010 has 343 quality-2 days. CHELSA is wetter than Frost in every tested Tromsø month, not solely winter. Bergen discrepancy is smaller, so avoid a Norway-wide correction factor. Prefer seNorge rr as the regional candidate for total precipitation, pending independent or held-out station testing. Keep CHELSA as globally available historical candidate, not a production default for Norway. Station undercatch, model dependence and day-boundary mismatch still limit interpretation. Monthly results preserved in the snow research workbook. Test runtime 1223.1 seconds (~20.4 minutes).
 
 Research scripts: test_frost_snow_stations.py, test_frost_snow.py, test_frost_snow_gaps.py, test_senorge_snow.py, test_senorge_snowgaps.py, test_senorge_snowdepth.py, test_senorge_precip.py, test_norway_prcp.py. Source references: [NVE GTS API](https://api.nve.no/doc/gridtimeseries-data-gts/), [NVE snow model description](https://www.nve.no/media/11700/hvordan-lages-sn%C3%B8kartene-i-senorge-og-xgeo.pdf), [NVE correction documentation](https://www.nve.no/Media/4816/weatherandsnowdata_v2_en.pdf), [seNorge 2018 paper](https://essd.copernicus.org/articles/11/1531/2019/), [CHELSA daily](https://www.chelsa-climate.org/datasets/chelsa_daily), [Frost conventions](https://frost.met.no/concepts2.html).
 
